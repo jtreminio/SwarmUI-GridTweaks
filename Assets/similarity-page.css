@@ -47,7 +47,9 @@
 .running-similarity button { background: #333; color: #eee; border: 1px solid #666; border-radius: .3rem; padding: .3rem .55rem; font-size: .85rem; }
 .running-similarity button:disabled { opacity: .5; }
 .running-similarity-status { margin: .65rem 0 0; }
-.running-similarity-scroll { overflow: auto; max-height: 22rem; border: 1px solid #444; border-radius: .3rem; isolation: isolate; }
+.running-similarity-scroll, .running-similarity-axis-values { box-sizing: border-box; overflow: auto; min-height: 2rem; max-height: max-content; }
+.running-similarity button.running-similarity-height { display: block; margin: .25rem auto 0; padding: .15rem .85rem; cursor: ns-resize; touch-action: none; user-select: none; }
+.running-similarity-scroll { height: 22rem; border: 1px solid #444; border-radius: .3rem; isolation: isolate; }
 .running-similarity-scores { width: 100%; font-size: .85rem; border-collapse: separate; border-spacing: 0; }
 .running-similarity-scores th, .running-similarity-scores td {
     padding: .45rem .6rem;
@@ -70,7 +72,7 @@
 .running-similarity-column-name { cursor: pointer; }
 .running-similarity-axis-filter { margin-top: .85rem; border-top: 1px solid #444; }
 .running-similarity-axis-heading { font-size: .85rem; }
-.running-similarity-axis-values { display: flex; flex-wrap: wrap; gap: .5rem 1.1rem; max-height: 10rem; overflow: auto; padding: .25rem; }
+.running-similarity-axis-values { display: flex; flex-wrap: wrap; align-content: flex-start; gap: .5rem 1.1rem; height: 10rem; padding: .25rem; }
 .running-similarity-axis-values label { cursor: pointer; overflow-wrap: anywhere; }
 .running-similarity-axis-values input { flex-shrink: 0; }
 .running-similarity-hidden-column td:nth-child(n+3) { color: #999; }

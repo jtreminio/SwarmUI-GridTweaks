@@ -219,7 +219,9 @@ test("persists row visibility across reloads and axis swaps, including all rows 
         exact: true,
     });
     const rowChecks = filter.getByRole("checkbox");
-    const reset = filter.getByRole("button");
+    const reset = filter.getByRole("button", {
+        name: `Show all ${rowAxis.title} values`,
+    });
     await expect(rowChecks).toHaveCount(rowAxis.values.length);
     const hiddenRow = rowAxis.values[0].key;
     const rowCheck = filter.locator(`input[value="${hiddenRow}"]`);
@@ -628,6 +630,40 @@ test("image identity follows navigation through reordered and hidden columns", a
     }
 });
 
+test("visible height controls resize each list by dragging or keyboard activation", async ({
+    page,
+}) => {
+    await openViewer(page);
+    for (const selector of [
+        ".running-similarity-scroll",
+        ".running-similarity-axis-values:visible",
+    ]) {
+        const panel = page.locator(selector).first();
+        const handle = panel
+            .locator("+ button")
+            .filter({ hasText: "Resize height" });
+        await expect(handle).toBeVisible();
+        // Constrain the fixture's short lists so both have items to reveal.
+        await panel.evaluate((element) => {
+            element.style.height = "32px";
+        });
+        await handle.scrollIntoViewIfNeeded();
+        const box = (await handle.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + 12, { steps: 3 });
+        await page.mouse.up();
+        await expect(panel).toHaveCSS("height", "44px");
+        await handle.focus();
+        await page.keyboard.press("Enter");
+        expect(
+            await panel.evaluate((e) => e.scrollHeight - e.clientHeight),
+        ).toBe(0);
+    }
+});
+
 test("keeps score headers above names and preserves scroll and focus when toggling columns", async ({
     page,
 }) => {
@@ -976,7 +1012,7 @@ test("filters secondary row and column headers by axis identity", async ({
     });
     await expect(seed).toContainText("Row groups · Seed");
     await expect.poll(() => visiblePaths(page)).toEqual(remaining);
-    await seed.getByRole("button").click();
+    await seed.getByRole("button", { name: "Show all Seed values" }).click();
     await expect
         .poll(() => visiblePaths(page))
         .toEqual(paths.filter((path) => path.split("/")[2] !== hiddenSteps));

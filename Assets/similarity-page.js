@@ -123,6 +123,42 @@
     }
     fillTable();
   }
+  function addHeightControl(panel, name) {
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "running-similarity-height";
+    handle.textContent = "↕ Resize height";
+    handle.title = "Drag up or down. Click to fit all items or restore the default height.";
+    handle.setAttribute("aria-label", `Resize height of ${name}`);
+    let startY = 0;
+    let startHeight = 0;
+    let dragged = false;
+    handle.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) {
+        return;
+      }
+      startY = event.clientY;
+      startHeight = panel.getBoundingClientRect().height;
+      dragged = false;
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (!handle.hasPointerCapture(event.pointerId)) {
+        return;
+      }
+      const delta = event.clientY - startY;
+      if (dragged || Math.abs(delta) >= 3) {
+        dragged = true;
+        panel.style.height = `${Math.max(0, startHeight + delta)}px`;
+      }
+    });
+    handle.addEventListener("click", (event) => {
+      if (event.detail === 0 || !dragged) {
+        panel.style.height = panel.scrollHeight > panel.clientHeight ? "auto" : "";
+      }
+    });
+    panel.after(handle);
+  }
   var RunningGridSimilarityPage = class {
     constructor(data) {
       this.data = data;
@@ -264,6 +300,7 @@
       this.scoreScroll = this.control(
         ".running-similarity-scroll"
       );
+      addHeightControl(this.scoreScroll, "score table");
       this.scoreBody.addEventListener(
         "pointerdown",
         (event) => this.startColumnDrag(event)
@@ -841,6 +878,7 @@
       const list = document.createElement("div");
       list.className = "running-similarity-axis-values";
       section.append(controls, list);
+      addHeightControl(list, `${axis.title} values`);
       const checks = axis.values.map((value) => {
         const label = document.createElement("label");
         const check = visibilityCheckbox(axis, value);
