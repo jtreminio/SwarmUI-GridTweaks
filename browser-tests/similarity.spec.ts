@@ -214,12 +214,15 @@ test("persists row visibility across reloads and axis swaps, including all rows 
         );
         return { ...rawData.axes[index], index };
     });
-    const rowChecks = page.locator(".running-similarity-row-visible");
+    const filter = page.getByRole("region", {
+        name: rowAxis.title,
+        exact: true,
+    });
+    const rowChecks = filter.getByRole("checkbox");
+    const reset = filter.getByRole("button");
     await expect(rowChecks).toHaveCount(rowAxis.values.length);
     const hiddenRow = rowAxis.values[0].key;
-    const rowCheck = page.locator(
-        `.running-similarity-row-visible[value="${hiddenRow}"]`,
-    );
+    const rowCheck = filter.locator(`input[value="${hiddenRow}"]`);
     await rowCheck.uncheck();
     const remainingPaths = paths.filter(
         (path) => path.split("/")[rowAxis.index] !== hiddenRow,
@@ -234,14 +237,25 @@ test("persists row visibility across reloads and axis swaps, including all rows 
         document.getElementById(`x_${rowAxisId}`)!.click();
         document.getElementById(`y_${rawData.axes[0].id}`)!.click();
     }, rowAxis.id);
-    await expect(rowChecks).toHaveCount(original.length);
-    await rowChecks.first().uncheck();
-    await expect(
-        page.locator(".running-similarity-visible").first(),
-    ).not.toBeChecked();
-    await page
-        .getByRole("button", { name: "Show all rows", exact: true })
-        .click();
+    await expect(filter).toContainText(`Columns · ${rowAxis.title}`);
+    await expect(rowChecks).toHaveCount(rowAxis.values.length);
+    await expect(rowCheck).not.toBeChecked();
+    const modelChecks = page.locator(".running-similarity-visible");
+    await expect(modelChecks).toHaveCount(original.length);
+    const modelCheck = modelChecks.first();
+    const hiddenModel = await modelCheck.inputValue();
+    await modelCheck.uncheck();
+    await expect
+        .poll(() => visiblePaths(page))
+        .toEqual(
+            remainingPaths.filter((path) => path.split("/")[0] !== hiddenModel),
+        );
+    await reset.click();
+    await expect
+        .poll(() => visiblePaths(page))
+        .toEqual(paths.filter((path) => path.split("/")[0] !== hiddenModel));
+    await rowCheck.uncheck();
+    await modelCheck.check();
     await page.evaluate((rowAxisId) => {
         document.getElementById(`x_${rawData.axes[0].id}`)!.click();
         document.getElementById(`y_${rowAxisId}`)!.click();
@@ -254,13 +268,9 @@ test("persists row visibility across reloads and axis swaps, including all rows 
     await expect(page.locator(".table_img")).toHaveCount(0);
     await page.reload();
     await expect(page.locator(".table_img")).toHaveCount(0);
-    await page
-        .getByRole("button", { name: "Show all rows", exact: true })
-        .click();
+    await reset.click();
     await expect.poll(() => visiblePaths(page)).toEqual(paths);
-    await expect(
-        page.getByRole("button", { name: "Show all rows", exact: true }),
-    ).toBeDisabled();
+    await expect(reset).toBeDisabled();
 });
 
 test("connects similarity orders, references and visible-column scores to the grid", async ({
@@ -862,6 +872,38 @@ test("keeps the panel centered while scrolling and within the mobile viewport", 
         .screenshot({ path: testInfo.outputPath("similarity-mobile.png") });
 });
 
+test("restores filters saved by the previous viewer for both axes", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const paths = await visiblePaths(page);
+    const [model, seed] = await page.evaluate(() => {
+        const [model, seed] = rawData.axes.map((axis) => axis.values[0].key);
+        localStorage.setItem(
+            runningGridSimilarityPage.storageKey,
+            JSON.stringify({
+                visibility: { [model]: false },
+                rowVisibility: { axis1: { [seed]: false } },
+            }),
+        );
+        return [model, seed];
+    });
+    const remaining = paths.filter((path) => {
+        const [modelKey, seedKey] = path.split("/");
+        return modelKey !== model && seedKey !== seed;
+    });
+    await page.reload();
+    await expect.poll(() => visiblePaths(page)).toEqual(remaining);
+    await expect(
+        page.locator(`.running-similarity-visible[value="${model}"]`),
+    ).not.toBeChecked();
+    await expect(
+        page
+            .getByRole("region", { name: "Seed" })
+            .locator(`input[value="${seed}"]`),
+    ).not.toBeChecked();
+});
+
 test("ignores deleted preferences and remains usable when storage is blocked", async ({
     page,
 }) => {
@@ -904,6 +946,40 @@ test("ignores deleted preferences and remains usable when storage is blocked", a
     ) {
         throw new Error("Storage failure prevented using the controls.");
     }
+});
+
+test("filters secondary row and column headers by axis identity", async ({
+    page,
+}) => {
+    await page.goto("http://running-grid.test/ThreeAxes/index.html");
+    const seed = page.getByRole("region", { name: "Seed", exact: true });
+    const steps = page.getByRole("region", { name: "Steps", exact: true });
+    await expect(seed).toBeHidden();
+    await page.evaluate(() => document.getElementById("x2_axis1")!.click());
+    await expect(seed).toContainText("Column groups · Seed");
+    const paths = await visiblePaths(page);
+    expect(paths).toHaveLength(8);
+    const seedCheck = seed.getByRole("checkbox").first();
+    const stepsCheck = steps.getByRole("checkbox").first();
+    const hiddenSeed = await seedCheck.inputValue();
+    const hiddenSteps = await stepsCheck.inputValue();
+    await seedCheck.uncheck();
+    await stepsCheck.uncheck();
+    const remaining = paths.filter((path) => {
+        const [, seedKey, stepsKey] = path.split("/");
+        return seedKey !== hiddenSeed && stepsKey !== hiddenSteps;
+    });
+    await expect.poll(() => visiblePaths(page)).toEqual(remaining);
+    await page.evaluate(() => {
+        document.getElementById("x2_none")!.click();
+        document.getElementById("y2_axis1")!.click();
+    });
+    await expect(seed).toContainText("Row groups · Seed");
+    await expect.poll(() => visiblePaths(page)).toEqual(remaining);
+    await seed.getByRole("button").click();
+    await expect
+        .poll(() => visiblePaths(page))
+        .toEqual(paths.filter((path) => path.split("/")[2] !== hiddenSteps));
 });
 
 test("hiding the active tab uses the next visible value in a three-axis grid", async ({

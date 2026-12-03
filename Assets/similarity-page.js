@@ -105,6 +105,24 @@
       return order;
     }
   };
+  function visibilityCheckbox(axis, value) {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = value.key;
+    checkbox.checked = canShowVal(axis.id, value.key);
+    checkbox.setAttribute("aria-label", `Show ${axis.title}: ${value.title}`);
+    checkbox.addEventListener("change", () => {
+      setShowVal(axis.id, value.key, checkbox.checked);
+      toggleShowVal(axis.id, value.key);
+    });
+    return checkbox;
+  }
+  function showAllValues(axis) {
+    for (const value of axis.values) {
+      setShowVal(axis.id, value.key, true);
+    }
+    fillTable();
+  }
   var RunningGridSimilarityPage = class {
     constructor(data) {
       this.data = data;
@@ -153,19 +171,13 @@
             </div>
             <p class="running-similarity-order-note" role="status"></p>
                 <div class="running-similarity-controls">
-                    <span class="running-similarity-hint">Drag handles to reorder. Uncheck names to hide columns.</span>
-                    <button type="button" class="running-similarity-show-all">Show all columns</button>
+                    <span class="running-similarity-hint">Drag handles to reorder. Uncheck a name to hide matching images.</span>
+                    <button type="button" class="running-similarity-show-all"></button>
                 </div>
                 <div class="running-similarity-scroll"><table class="running-similarity-scores">
-                    <thead><tr><th scope="col" aria-label="Reorder"></th><th scope="col">Show</th><th scope="col">Column</th><th scope="col">Compared with</th><th scope="col" title="Average LPIPS across matching images from these two columns. Lower means more alike.">Difference ↓</th></tr></thead>
+                    <thead><tr><th scope="col" aria-label="Reorder"></th><th scope="col">Show</th><th scope="col" class="running-similarity-comparison-axis"></th><th scope="col">Compared with</th><th scope="col" title="Average LPIPS across matching images from these two columns. Lower means more alike.">Difference ↓</th></tr></thead>
                     <tbody></tbody></table></div>
-            <section class="running-similarity-rows" aria-label="Row visibility">
-                <div class="running-similarity-controls">
-                    <span class="running-similarity-row-heading"></span>
-                    <button type="button" class="running-similarity-show-all-rows">Show all rows</button>
-                </div>
-                <div class="running-similarity-row-list"></div>
-            </section>
+            <div class="running-similarity-axis-filters"></div>
             <p class="running-similarity-status" role="status" hidden></p>
             </div>`;
       this.table.closest(".image_table_box")?.before(this.panel);
@@ -240,58 +252,14 @@
         this.cancelColumnDrag();
         this.savePreferences();
       });
-      this.control(
+      const resetVisibility = this.control(
         ".running-similarity-show-all"
-      ).addEventListener("click", () => {
-        for (const value of this.original) {
-          setShowVal(this.axis.id, value.key, true);
-        }
-        fillTable();
-        this.render();
-      });
-      this.control("tbody").addEventListener(
-        "change",
-        (event) => {
-          if (event.target instanceof HTMLInputElement && event.target.matches(".running-similarity-visible")) {
-            setShowVal(
-              this.axis.id,
-              event.target.value,
-              event.target.checked
-            );
-            toggleShowVal(this.axis.id, event.target.value);
-            this.render();
-          }
-        }
       );
-      this.control(".running-similarity-row-list").addEventListener(
-        "change",
-        (event) => {
-          const axis2 = this.rowAxis();
-          if (axis2 && event.target instanceof HTMLInputElement && event.target.matches(".running-similarity-row-visible")) {
-            setShowVal(
-              axis2.id,
-              event.target.value,
-              event.target.checked
-            );
-            toggleShowVal(axis2.id, event.target.value);
-            this.render();
-          }
-        }
-      );
-      this.control(".running-similarity-show-all-rows").addEventListener(
-        "click",
-        () => {
-          const axis2 = this.rowAxis();
-          if (!axis2) {
-            return;
-          }
-          for (const value of axis2.values) {
-            setShowVal(axis2.id, value.key, true);
-          }
-          fillTable();
-          this.render();
-        }
-      );
+      resetVisibility.textContent = `Show all ${axis.title} values`;
+      resetVisibility.addEventListener("click", () => showAllValues(axis));
+      for (const otherAxis of rawData.axes.slice(1)) {
+        this.addAxisFilter(otherAxis);
+      }
       this.scoreBody = this.control("tbody");
       this.scoreScroll = this.control(
         ".running-similarity-scroll"
@@ -334,6 +302,7 @@
       this.sort();
     }
     data;
+    // Ordering and comparisons always use the first generator axis, in every layout.
     axis;
     table;
     original;
@@ -355,6 +324,7 @@
     observer;
     imageModal;
     imageObserver;
+    axisFilters = /* @__PURE__ */ new Map();
     identityImage;
     imageNameExpanded = false;
     columnDrag = null;
@@ -659,27 +629,15 @@
         this.reference.value = this.order.value === "reference" ? this.lastReference : "";
         this.badges.checked = saved.badges === true;
         this.panel.open = saved.panelOpen !== false;
-        if (saved.visibility && typeof saved.visibility === "object") {
-          const visibility = saved.visibility;
-          for (const value of this.original) {
-            const visible = visibility[value.key];
-            if (typeof visible === "boolean") {
-              setShowVal(this.axis.id, value.key, visible);
-            }
-          }
-        }
-        if (saved.rowVisibility && typeof saved.rowVisibility === "object") {
-          const axes = saved.rowVisibility;
-          for (const axis of rawData.axes.slice(1)) {
-            const visibility = axes[axis.id];
-            if (!visibility || typeof visibility !== "object") {
-              continue;
-            }
-            for (const value of axis.values) {
-              const visible = visibility[value.key];
-              if (typeof visible === "boolean") {
-                setShowVal(axis.id, value.key, visible);
-              }
+        const visibility = saved.axisVisibility ?? {
+          ...saved.rowVisibility,
+          [this.axis.id]: saved.visibility
+        };
+        for (const axis of rawData.axes) {
+          for (const value of axis.values) {
+            const show = visibility[axis.id]?.[value.key];
+            if (typeof show === "boolean") {
+              setShowVal(axis.id, value.key, show);
             }
           }
         }
@@ -698,14 +656,8 @@
             imagesAcross: this.imagesAcross,
             badges: this.badges.checked,
             panelOpen: this.panel.open,
-            visibility: Object.fromEntries(
-              this.original.map((value) => [
-                value.key,
-                canShowVal(this.axis.id, value.key)
-              ])
-            ),
-            rowVisibility: Object.fromEntries(
-              rawData.axes.slice(1).map((axis) => [
+            axisVisibility: Object.fromEntries(
+              rawData.axes.map((axis) => [
                 axis.id,
                 Object.fromEntries(
                   axis.values.map((value) => [
@@ -772,16 +724,32 @@
     render() {
       this.cancelColumnDrag();
       this.applyImageSizing();
-      this.renderRows();
+      const roles = /* @__PURE__ */ new Map();
+      for (const [slot, label] of [
+        ["x", "Columns"],
+        ["y", "Rows"],
+        ["x2", "Column groups"],
+        ["y2", "Row groups"]
+      ]) {
+        const id = getCurrentSelectedAxis(slot);
+        if (!roles.has(id)) {
+          roles.set(id, label);
+        }
+      }
+      for (const [axisId, updateFilter] of this.axisFilters) {
+        updateFilter(roles.get(axisId));
+      }
+      const comparisonRole = roles.get(this.axis.id);
+      this.control(".running-similarity-comparison-axis").textContent = comparisonRole ? `${comparisonRole} · ${this.axis.title}` : this.axis.title;
       this.control(
         ".running-similarity-reference-field"
       ).hidden = this.order.value !== "reference";
       const shown = getShownItemsOfAxis(this.axis).length;
-      this.control(".running-similarity-count").textContent = `${shown} of ${this.original.length} shown`;
+      this.control(".running-similarity-count").textContent = `${this.axis.title} · ${shown} of ${this.original.length} shown`;
       this.control(
         ".running-similarity-show-all"
       ).disabled = shown === this.original.length;
-      const orderNote = this.reference.value ? `Each column is compared with ${this.titles.get(this.reference.value)}${canShowVal(this.axis.id, this.reference.value) ? " (first column)" : " (hidden reference)"}.` : this.order.value === "chain" ? "Closest pair first, then the closest remaining column. Each column is compared with its visible neighbor on the left." : `${this.order.value === "custom" ? "Custom order, saved in this browser." : "Saved gallery order."} Each column is compared with its visible neighbor on the left.`;
+      const orderNote = this.reference.value ? `Each column is compared with ${this.titles.get(this.reference.value)}${canShowVal(this.axis.id, this.reference.value) ? " (first column)" : " (hidden reference)"}.` : this.order.value === "chain" ? "Closest pair first, then the closest remaining column. Each entry is compared with the previous visible entry in this list." : `${this.order.value === "custom" ? "Custom order, saved in this browser." : "Saved gallery order."} Each entry is compared with the previous visible entry in this list.`;
       this.control(".running-similarity-order-note").textContent = `${orderNote} Difference averages matching image pairs; lower means more alike.`;
       const body = this.scoreBody;
       const active = document.activeElement;
@@ -821,13 +789,9 @@
         gripCell.appendChild(grip);
         row.appendChild(gripCell);
         const checkCell = document.createElement("td");
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        const checkbox = visibilityCheckbox(this.axis, value);
         checkbox.className = "running-similarity-visible";
         checkbox.id = `running-similarity-visible-${column}`;
-        checkbox.value = column;
-        checkbox.checked = visible;
-        checkbox.setAttribute("aria-label", `Show ${value.title}`);
         checkCell.appendChild(checkbox);
         row.appendChild(checkCell);
         const nameCell = document.createElement("td");
@@ -861,46 +825,42 @@
       this.renderBadges(references);
       this.savePreferences();
     }
-    rowAxis() {
-      return getAxisById(getCurrentSelectedAxis("y"));
-    }
-    renderRows() {
-      const axis = this.rowAxis();
-      this.control(".running-similarity-rows").hidden = !axis;
-      if (!axis) {
-        return;
-      }
-      const shown = getShownItemsOfAxis(axis).length;
-      this.control(".running-similarity-row-heading").textContent = `Rows · ${axis.title} · ${shown} of ${axis.values.length} shown`;
-      this.control(
-        ".running-similarity-show-all-rows"
-      ).disabled = shown === axis.values.length;
-      const list = this.control(".running-similarity-row-list");
-      const active = document.activeElement;
-      const focused = list.contains(active) && active instanceof HTMLInputElement ? active.value : null;
-      const scrollTop = list.scrollTop;
-      const rows = document.createDocumentFragment();
-      let focusedControl = null;
-      for (const value of axis.values) {
+    addAxisFilter(axis) {
+      const section = document.createElement("section");
+      section.className = "running-similarity-axis-filter";
+      section.setAttribute("aria-label", axis.title);
+      const controls = document.createElement("div");
+      controls.className = "running-similarity-controls";
+      const heading = document.createElement("span");
+      heading.className = "running-similarity-axis-heading";
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.textContent = `Show all ${axis.title} values`;
+      reset.addEventListener("click", () => showAllValues(axis));
+      controls.append(heading, reset);
+      const list = document.createElement("div");
+      list.className = "running-similarity-axis-values";
+      section.append(controls, list);
+      const checks = axis.values.map((value) => {
         const label = document.createElement("label");
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.className = "running-similarity-row-visible";
-        checkbox.value = value.key;
-        checkbox.checked = canShowVal(axis.id, value.key);
-        checkbox.setAttribute(
-          "aria-label",
-          `Show row ${axis.title}: ${value.title}`
-        );
-        label.append(checkbox, document.createTextNode(value.title));
-        rows.appendChild(label);
-        if (focused === value.key) {
-          focusedControl = checkbox;
+        const check = visibilityCheckbox(axis, value);
+        label.append(check, document.createTextNode(value.title));
+        list.appendChild(label);
+        return check;
+      });
+      this.control(".running-similarity-axis-filters").appendChild(section);
+      this.axisFilters.set(axis.id, (role) => {
+        section.hidden = !role;
+        if (!role) {
+          return;
         }
-      }
-      list.replaceChildren(rows);
-      focusedControl?.focus({ preventScroll: true });
-      list.scrollTop = scrollTop;
+        for (const check of checks) {
+          check.checked = canShowVal(axis.id, check.value);
+        }
+        const shown = checks.filter((check) => check.checked).length;
+        heading.textContent = `${role} · ${axis.title} · ${shown} of ${checks.length} shown`;
+        reset.disabled = shown === checks.length;
+      });
     }
     renderBadges(references) {
       for (const old of this.table.querySelectorAll(

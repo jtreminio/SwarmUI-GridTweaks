@@ -38,7 +38,7 @@ Lower **Difference** scores mean the images look more alike; they do not measure
 
 ## Focus on what matters
 
-Use the gallery's existing row and column hiding to narrow your comparison. Grid Tweaks adds controls to drag columns into your preferred order and adjust **Images per row** for a closer look or a wider overview. Your browser remembers these choices for each gallery.
+Under **View**, uncheck a value to hide every image that uses it on that axis. The comparison table lists the first generator field. The other row and column fields, including grouped headers, each have their own checkboxes. Grid Tweaks adds controls to drag columns into your preferred order and adjust **Images per row** for a closer look or a wider overview. Your browser remembers these choices for each gallery.
 
 ![View controls for choosing visible columns and rows and adjusting image size](docs/images/focus-comparison.webp)
 

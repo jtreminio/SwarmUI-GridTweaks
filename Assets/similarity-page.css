@@ -66,13 +66,13 @@
 .running-similarity-dragging { opacity: .5; }
 .running-similarity-drop-before td { box-shadow: inset 0 3px #a6c6ee; }
 .running-similarity-drop-after td { box-shadow: inset 0 -3px #a6c6ee; }
-.running-similarity-visible, .running-similarity-row-visible { width: 1rem; height: 1rem; cursor: pointer; accent-color: #8fbbe9; }
+.running-similarity-visible, .running-similarity-axis-values input { width: 1rem; height: 1rem; cursor: pointer; accent-color: #8fbbe9; }
 .running-similarity-column-name { cursor: pointer; }
-.running-similarity-rows { margin-top: .85rem; border-top: 1px solid #444; }
-.running-similarity-row-heading { font-size: .85rem; }
-.running-similarity-row-list { display: flex; flex-wrap: wrap; gap: .5rem 1.1rem; max-height: 10rem; overflow: auto; padding: .25rem; }
-.running-similarity-row-list label { cursor: pointer; overflow-wrap: anywhere; }
-.running-similarity-row-list input { flex-shrink: 0; }
+.running-similarity-axis-filter { margin-top: .85rem; border-top: 1px solid #444; }
+.running-similarity-axis-heading { font-size: .85rem; }
+.running-similarity-axis-values { display: flex; flex-wrap: wrap; gap: .5rem 1.1rem; max-height: 10rem; overflow: auto; padding: .25rem; }
+.running-similarity-axis-values label { cursor: pointer; overflow-wrap: anywhere; }
+.running-similarity-axis-values input { flex-shrink: 0; }
 .running-similarity-hidden-column td:nth-child(n+3) { color: #999; }
 .running-similarity-badge {
     padding: .2rem .35rem;

@@ -15,7 +15,7 @@ declare global {
     function fillTable(): void;
     function getAxisById(id: string): GridViewerAxis | undefined;
     function getShownItemsOfAxis(axis: GridViewerAxis): GridViewerValue[];
-    function getCurrentSelectedAxis(prefix: "x" | "y"): string;
+    function getCurrentSelectedAxis(prefix: "x" | "y" | "x2" | "y2"): string;
 
     interface Window {
         RunningGridSimilarityMath: typeof RunningGridSimilarityMath;
