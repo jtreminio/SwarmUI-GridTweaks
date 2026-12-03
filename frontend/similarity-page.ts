@@ -1,3 +1,5 @@
+import { ImageReview } from "./image-review";
+
 export interface SimilarityRow {
     key: string;
     lpips: number;
@@ -249,6 +251,7 @@ export class RunningGridSimilarityPage {
     readonly scoreBody!: HTMLTableSectionElement;
     readonly scoreScroll!: HTMLDivElement;
     readonly observer!: MutationObserver;
+    readonly review!: ImageReview;
     readonly imageModal?: HTMLElement | null;
     readonly imageObserver?: MutationObserver;
     private readonly axisFilters = new Map<string, (role?: string) => void>();
@@ -259,7 +262,11 @@ export class RunningGridSimilarityPage {
     constructor(public readonly data: SimilarityData) {
         const axis = typeof rawData === "undefined" ? null : rawData.axes[0];
         const table = document.getElementById("image_table");
-        if (!axis || !table || !axis.values.length) {
+        if (
+            !axis ||
+            !(table instanceof HTMLTableElement) ||
+            !axis.values.length
+        ) {
             return;
         }
         this.axis = axis;
@@ -299,6 +306,11 @@ export class RunningGridSimilarityPage {
                     </label>
                     <button class="running-similarity-size-reset" type="button" disabled>Reset size</button>
                 </div>
+            </div>
+            <div class="running-similarity-image-review">
+                <label><input type="checkbox" class="running-similarity-only-hidden"> Show only hidden images</label>
+                <span class="running-similarity-hint">Hover an image and press X to hide or restore it. Arrow keys move the selection. Esc clears it.</span>
+                <span class="running-similarity-review-status" role="status"></span>
             </div>
             <p class="running-similarity-order-note" role="status"></p>
                 <div class="running-similarity-controls">
@@ -423,11 +435,20 @@ export class RunningGridSimilarityPage {
         this.scoreBody.addEventListener("keydown", (event) =>
             this.columnDragKey(event),
         );
+        this.imageModal = document.getElementById("image_info_modal");
+        this.review = new ImageReview(
+            table,
+            this.control(".running-similarity-only-hidden"),
+            this.control(".running-similarity-review-status"),
+            this.imageModal,
+        );
+        this.review.onlyHidden.addEventListener("change", () =>
+            this.savePreferences(),
+        );
         this.restorePreferences(usable);
         // Core replaces the table contents on axis, visibility and layout changes. Own badges only alter cells.
         this.observer = new MutationObserver(() => this.render());
         this.observer.observe(this.table, { childList: true });
-        this.imageModal = document.getElementById("image_info_modal");
         if (this.imageModal) {
             this.imageObserver = new MutationObserver(() =>
                 this.renderImageIdentity(),
@@ -835,6 +856,7 @@ export class RunningGridSimilarityPage {
             this.reference.value =
                 this.order.value === "reference" ? this.lastReference : "";
             this.badges.checked = saved.badges === true;
+            this.review.onlyHidden.checked = saved.onlyHiddenImages === true;
             this.panel.open = saved.panelOpen !== false;
             // Older galleries stored the comparison axis separately from the remaining axes.
             const visibility = (saved.axisVisibility ?? {
@@ -865,6 +887,7 @@ export class RunningGridSimilarityPage {
                     customOrder: this.customOrder,
                     imagesAcross: this.imagesAcross,
                     badges: this.badges.checked,
+                    onlyHiddenImages: this.review.onlyHidden.checked,
                     panelOpen: this.panel.open,
                     axisVisibility: Object.fromEntries(
                         rawData.axes.map((axis) => [
@@ -938,6 +961,7 @@ export class RunningGridSimilarityPage {
     }
 
     render() {
+        this.review.render();
         this.cancelColumnDrag();
         this.applyImageSizing();
         const roles = new Map<string, string>();
@@ -1167,9 +1191,25 @@ export class RunningGridSimilarityPage {
 if (typeof window !== "undefined") {
     window.RunningGridSimilarityMath = RunningGridSimilarityMath;
     window.RunningGridSimilarityPage = RunningGridSimilarityPage;
-    if (window.runningGridSimilarityData && typeof document !== "undefined") {
-        window.runningGridSimilarityPage = new RunningGridSimilarityPage(
-            window.runningGridSimilarityData,
-        );
+    // The core viewer also captures arrow keys on window. Handle review navigation
+    // first, then let core process all other shortcuts.
+    window.addEventListener(
+        "keydown",
+        (event) => window.runningGridSimilarityPage?.review?.handleKey(event),
+        true,
+    );
+    const initialize = () => {
+        if (window.runningGridSimilarityData) {
+            window.runningGridSimilarityPage = new RunningGridSimilarityPage(
+                window.runningGridSimilarityData,
+            );
+        }
+    };
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initialize, {
+            once: true,
+        });
+    } else {
+        initialize();
     }
 }

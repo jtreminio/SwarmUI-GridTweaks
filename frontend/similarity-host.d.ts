@@ -8,6 +8,9 @@ import type {
 
 declare global {
     const rawData: { axes: GridViewerAxis[] };
+    const bootstrap: {
+        Modal: { getInstance(element: HTMLElement): { hide(): void } | null };
+    };
     const popoverLastImg: HTMLImageElement | null;
     function setShowVal(axis: string, value: string, show: boolean): void;
     function toggleShowVal(axis: string, value: string): void;

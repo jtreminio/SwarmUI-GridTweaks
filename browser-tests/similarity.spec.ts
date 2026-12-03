@@ -21,6 +21,10 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = [];
     pageErrors.set(page, errors);
     page.on("pageerror", (error) => errors.push(error.message));
+    await routeViewer(page);
+});
+
+async function routeViewer(page: Page) {
     await page.unrouteAll({ behavior: "wait" });
     await page.route("http://running-grid.test/**", (route) =>
         route.fulfill({
@@ -51,7 +55,7 @@ test.beforeEach(async ({ page }) => {
             contentType: "text/css",
         }),
     );
-});
+}
 
 test.afterEach(async ({ page }) => {
     expect(pageErrors.get(page)).toEqual([]);
@@ -628,6 +632,163 @@ test("image identity follows navigation through reordered and hidden columns", a
             "Full-image badge remained visible after closing the viewer.",
         );
     }
+});
+
+test("reviews individual images by hover and arrow keys within the selected axes", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const paths = await page
+        .locator(".table_img")
+        .evaluateAll((images: HTMLElement[]) =>
+            images.map((image) => image.dataset.img_path!),
+        );
+    const image = (index: number) =>
+        page.locator(`.table_img[data-img_path="${paths[index]}"]`);
+    const hiddenOnly = page.getByRole("checkbox", {
+        name: "Show only hidden images",
+    });
+    const visible = page.locator(".table_img:visible");
+    const url = page.url();
+    await image(1).hover();
+    await page.keyboard.press("x");
+    await expect(image(1)).toBeHidden();
+    await expect(image(2)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(image(0)).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(image(2)).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(image(6)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(image(2)).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(visible).toHaveCount(paths.length - 2);
+    expect(page.url()).toBe(url);
+    await hiddenOnly.check();
+    await expect(visible).toHaveCount(2);
+    await page.reload();
+    await expect(hiddenOnly).toBeChecked();
+    await expect(image(1)).toBeVisible();
+    await expect(image(2)).toBeVisible();
+    const modelCheck = page.locator(
+        `.running-similarity-visible[value="${paths[1].split("/")[0]}"]`,
+    );
+    await modelCheck.uncheck();
+    await expect(visible).toHaveCount(1);
+    await image(2).hover();
+    await page.keyboard.press("x");
+    await expect(visible).toHaveCount(0);
+    await expect(
+        page.getByText("No individually hidden images in this view."),
+    ).toBeVisible();
+    await modelCheck.check();
+    await expect(image(1)).toBeVisible();
+    await hiddenOnly.uncheck();
+    await expect(image(2)).toBeVisible();
+    await expect(image(1)).toBeHidden();
+});
+
+test("image marks follow coordinates across tabs and swapped axes, and ignore typing", async ({
+    page,
+    context,
+}) => {
+    await openViewer(page);
+    const target = page.locator(".table_img").first();
+    const path = await target.getAttribute("data-img_path");
+    const other = await context.newPage();
+    await routeViewer(other);
+    await other.goto(page.url());
+    const sameImage = other.locator(`.table_img[data-img_path="${path}"]`);
+    const otherImage = other.locator(".table_img").nth(2);
+    await page.getByRole("spinbutton", { name: "Images per row" }).focus();
+    await target.hover();
+    await page.keyboard.press("x");
+    await expect(target).toBeVisible();
+    await target.focus();
+    await page.keyboard.press("x");
+    await expect(sameImage).toBeHidden();
+    await otherImage.hover();
+    await other.keyboard.press("x");
+    await page.evaluate(() => {
+        document.getElementById("x_axis1")!.click();
+        document.getElementById("y_axis0")!.click();
+    });
+    await page
+        .getByRole("checkbox", { name: "Show only hidden images" })
+        .check();
+    await expect(page.locator(".table_img:visible")).toHaveCount(2);
+    await expect(
+        page.locator(`.table_img[data-img_path="${path}"]`),
+    ).toBeVisible();
+    await other.close();
+});
+
+test("closing the modal anchors arrow navigation, scrolls the highlight, and Escape clears it", async ({
+    page,
+}) => {
+    await openViewer(page);
+    await page.setViewportSize({ width: 800, height: 600 });
+    const images = page.locator(".table_img");
+    const selected = page.locator(".table_img.running-grid-image-active");
+    await images.nth(4).click();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#image_info_modal")).toBeHidden();
+    const dimensions = () =>
+        images
+            .nth(9)
+            .evaluate((img: HTMLElement) => [
+                img.offsetWidth,
+                img.offsetHeight,
+            ]);
+    const before = await dimensions();
+    await page.keyboard.press("ArrowDown");
+    await expect(images.nth(9)).toBeFocused();
+    await expect(images.nth(9)).toHaveClass(/running-grid-image-active/);
+    await expect(images.nth(9)).toBeInViewport();
+    expect(await dimensions()).toEqual(before);
+    await page.keyboard.press("ArrowLeft");
+    await expect(images.nth(8)).toHaveClass(/running-grid-image-active/);
+    await page.keyboard.press("x");
+    await expect(images.nth(8)).toBeHidden();
+    await expect(images.nth(9)).toHaveClass(/running-grid-image-active/);
+    await page.keyboard.press("Escape");
+    await expect(selected).toHaveCount(0);
+    await page.keyboard.press("x");
+    await expect(images.nth(9)).toBeVisible();
+});
+
+test("full-image navigation skips hidden cells and X restores the last hidden image", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const images = page.locator(".table_img");
+    const paths = await images.evaluateAll((items: HTMLElement[]) =>
+        items.map((item) => item.dataset.img_path!),
+    );
+    await images.nth(1).hover();
+    await page.keyboard.press("x");
+    await images.first().click();
+    await page.keyboard.press("ArrowRight");
+    await checkImageIdentity(page, paths[2]);
+    await page.keyboard.press("x");
+    await checkImageIdentity(page, paths[3]);
+    await page.keyboard.press("ArrowLeft");
+    await checkImageIdentity(page, paths[0]);
+    await page.keyboard.press("Escape");
+    const toggle = page.getByRole("checkbox", {
+        name: "Show only hidden images",
+    });
+    await toggle.check();
+    await images.nth(1).click();
+    await page.keyboard.press("x");
+    await checkImageIdentity(page, paths[2]);
+    await page.keyboard.press("x");
+    await expect(page.locator("#image_info_modal")).toBeHidden();
+    await expect(page.locator(".table_img:visible")).toHaveCount(0);
+    await toggle.uncheck();
+    await expect(page.locator(".table_img:visible")).toHaveCount(paths.length);
 });
 
 test("visible height controls resize each list by dragging or keyboard activation", async ({

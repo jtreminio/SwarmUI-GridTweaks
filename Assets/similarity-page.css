@@ -122,3 +122,13 @@
 .image_table .axis_label_td b { display: inline-block; width: max-content; max-width: min(12rem, 20vw); word-break: normal; overflow-wrap: anywhere; }
 .running-grid-sized { table-layout: fixed; margin-left: 0; }
 .running-grid-sized .table_img { width: var(--running-grid-image-width) !important; height: auto !important; max-width: none; }
+.running-similarity-image-review { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin-top: .75rem; }
+.running-similarity-review-status { font-size: .85rem; }
+.image_table td.running-grid-image-hidden { visibility: hidden; }
+.running-grid-hidden-only td.running-grid-image-hidden > * { display: none; }
+.image_table.running-grid-review-empty { display: none; }
+.image_table .running-grid-image-active {
+    outline: 3px solid #8fbbe9;
+    outline-offset: -4px;
+    box-shadow: 0 0 0 5px #151515 inset;
+}

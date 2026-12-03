@@ -42,7 +42,7 @@ Under **View**, uncheck a value to hide every image that uses it on that axis. T
 
 ![View controls for choosing visible columns and rows and adjusting image size](docs/images/focus-comparison.webp)
 
-Hiding keeps your images, so you can show them again later.
+To hide one image, hover over it or open it full size and press **X**. Use the arrow keys to move the highlight between visible images, including after closing a full-size image. **Esc** clears the grid selection. Hiding or restoring selects the next visible image in reading order, or the previous one at the end. Turn on **Show only hidden images** to review your marks within the selected rows and columns. Press **X** again to restore an image. Your browser saves each mark locally for that gallery. Sharing the URL keeps those marks private to your browser.
 
 ## Clear out old results
 

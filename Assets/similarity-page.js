@@ -1,5 +1,219 @@
 "use strict";
 (() => {
+  // frontend/image-review.ts
+  var imageSelector = ".table_img[data-img_path]";
+  var availableSelector = `td:not(.running-grid-image-hidden) > ${imageSelector}`;
+  var directions = {
+    ArrowLeft: [0, -1],
+    ArrowRight: [0, 1],
+    ArrowUp: [-1, 0],
+    ArrowDown: [1, 0]
+  };
+  var ImageReview = class {
+    constructor(table, onlyHidden, message, modal) {
+      this.table = table;
+      this.onlyHidden = onlyHidden;
+      this.message = message;
+      this.modal = modal;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key?.startsWith(this.prefix)) {
+            this.marks.add(key.slice(this.prefix.length));
+          }
+        }
+      } catch {
+        this.temporary = true;
+      }
+      window.addEventListener("storage", (event) => {
+        if (event.storageArea !== localStorage) {
+          return;
+        }
+        if (event.key === null) {
+          this.marks.clear();
+        } else if (event.key.startsWith(this.prefix)) {
+          const path = event.key.slice(this.prefix.length);
+          if (localStorage.getItem(event.key) === null) {
+            this.marks.delete(path);
+          } else {
+            this.marks.add(path);
+          }
+        } else {
+          return;
+        }
+        this.render();
+      });
+      table.addEventListener("pointermove", (event) => {
+        this.hovered = event.target instanceof HTMLElement && event.target.matches(availableSelector) ? event.target : null;
+      });
+      table.addEventListener("pointerleave", () => {
+        this.hovered = null;
+      });
+      const selectTarget = (event) => {
+        if (event.target instanceof HTMLElement && event.target.matches(availableSelector)) {
+          this.hovered = null;
+          this.select(event.target);
+        }
+      };
+      table.addEventListener("focusin", selectTarget);
+      table.addEventListener("click", selectTarget);
+      onlyHidden.addEventListener("change", () => this.render());
+    }
+    table;
+    onlyHidden;
+    message;
+    modal;
+    marks = /* @__PURE__ */ new Set();
+    // A key per marked cell lets two tabs edit different images independently.
+    prefix = `running-grid-hidden-v1:${new URL(".", location.href).pathname}:`;
+    active = null;
+    tabStop = null;
+    hovered = null;
+    temporary = false;
+    select(image) {
+      this.active?.classList.remove("running-grid-image-active");
+      if (this.tabStop) {
+        this.tabStop.tabIndex = -1;
+      }
+      this.active = image;
+      this.active?.classList.add("running-grid-image-active");
+      this.tabStop = image ?? this.table.querySelector(availableSelector);
+      if (this.tabStop) {
+        this.tabStop.tabIndex = 0;
+      }
+    }
+    render() {
+      let count = 0;
+      let marked = 0;
+      const activePath = this.active?.dataset.img_path;
+      let active = null;
+      const images = this.table.querySelectorAll(imageSelector);
+      for (const image of images) {
+        const hidden = this.marks.has(image.dataset.img_path ?? "");
+        if (hidden) {
+          marked++;
+        }
+        const visible = hidden === this.onlyHidden.checked;
+        image.parentElement?.classList.toggle(
+          "running-grid-image-hidden",
+          !visible
+        );
+        image.tabIndex = -1;
+        if (visible && image.dataset.img_path === activePath) {
+          active = image;
+        }
+        if (visible) {
+          count++;
+        }
+      }
+      this.select(active);
+      this.table.classList.toggle(
+        "running-grid-hidden-only",
+        this.onlyHidden.checked
+      );
+      const empty = !count && (this.onlyHidden.checked || images.length > 0);
+      this.table.classList.toggle("running-grid-review-empty", empty);
+      this.message.textContent = (empty ? this.onlyHidden.checked ? "No individually hidden images in this view." : "All images in this view are individually hidden." : `${marked} individually hidden in this view.`) + (this.temporary ? " Marks are temporary in this tab." : "");
+    }
+    neighbor(image, [dy, dx]) {
+      const cell = image.closest("td");
+      const row = cell?.parentElement;
+      if (!cell || !(row instanceof HTMLTableRowElement)) {
+        return null;
+      }
+      let x = cell.cellIndex + dx;
+      let y = row.rowIndex + dy;
+      while (this.table.rows[y]?.cells[x]) {
+        const next = this.table.rows[y].cells[x].querySelector(
+          availableSelector
+        );
+        if (next) {
+          return next;
+        }
+        x += dx;
+        y += dy;
+      }
+      return null;
+    }
+    toggleMark(image) {
+      const available = [
+        ...this.table.querySelectorAll(availableSelector)
+      ];
+      const index = available.indexOf(image);
+      const next = available[index + 1] ?? available[index - 1] ?? null;
+      const path = image.dataset.img_path;
+      const restore = this.marks.delete(path);
+      if (!restore) {
+        this.marks.add(path);
+      }
+      try {
+        if (restore) {
+          localStorage.removeItem(this.prefix + path);
+        } else {
+          localStorage.setItem(this.prefix + path, "1");
+        }
+      } catch {
+        this.temporary = true;
+      }
+      this.render();
+      return next;
+    }
+    handleKey(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented) {
+        return;
+      }
+      const popup = this.modal?.classList.contains("show") ?? false;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest(
+        "textarea, select, input:not([type=checkbox]):not([type=radio])"
+      ) || !popup && !this.hovered && target.closest(
+        "button, input, a, summary, [role=dialog], .modal"
+      ))) {
+        return;
+      }
+      if (event.key === "Escape" && !popup && this.active) {
+        this.select(null);
+        this.hovered = null;
+        if (document.activeElement instanceof HTMLElement && this.table.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      const mark = event.key.toLowerCase() === "x";
+      const direction = Object.hasOwn(directions, event.key) ? directions[event.key] : void 0;
+      if (!mark && !direction) {
+        return;
+      }
+      const image = popup ? popoverLastImg : mark ? this.hovered ?? this.active : this.active ?? this.hovered;
+      if (!(image instanceof HTMLElement) || !this.table.contains(image) || !image.matches(availableSelector)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (mark && event.repeat) {
+        return;
+      }
+      const next = direction ? this.neighbor(image, direction) : this.toggleMark(image);
+      if (direction && !next) {
+        return;
+      }
+      this.hovered = null;
+      this.select(next);
+      if (popup && this.modal) {
+        bootstrap.Modal.getInstance(this.modal)?.hide();
+        next?.click();
+      } else if (next) {
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      if (!next) {
+        this.onlyHidden.focus();
+      }
+    }
+  };
+
   // frontend/similarity-page.ts
   var RunningGridSimilarityMath = {
     summarize(pair, expected) {
@@ -164,7 +378,7 @@
       this.data = data;
       const axis = typeof rawData === "undefined" ? null : rawData.axes[0];
       const table = document.getElementById("image_table");
-      if (!axis || !table || !axis.values.length) {
+      if (!axis || !(table instanceof HTMLTableElement) || !axis.values.length) {
         return;
       }
       this.axis = axis;
@@ -204,6 +418,11 @@
                     </label>
                     <button class="running-similarity-size-reset" type="button" disabled>Reset size</button>
                 </div>
+            </div>
+            <div class="running-similarity-image-review">
+                <label><input type="checkbox" class="running-similarity-only-hidden"> Show only hidden images</label>
+                <span class="running-similarity-hint">Hover an image and press X to hide or restore it. Arrow keys move the selection. Esc clears it.</span>
+                <span class="running-similarity-review-status" role="status"></span>
             </div>
             <p class="running-similarity-order-note" role="status"></p>
                 <div class="running-similarity-controls">
@@ -325,10 +544,20 @@
         "keydown",
         (event) => this.columnDragKey(event)
       );
+      this.imageModal = document.getElementById("image_info_modal");
+      this.review = new ImageReview(
+        table,
+        this.control(".running-similarity-only-hidden"),
+        this.control(".running-similarity-review-status"),
+        this.imageModal
+      );
+      this.review.onlyHidden.addEventListener(
+        "change",
+        () => this.savePreferences()
+      );
       this.restorePreferences(usable);
       this.observer = new MutationObserver(() => this.render());
       this.observer.observe(this.table, { childList: true });
-      this.imageModal = document.getElementById("image_info_modal");
       if (this.imageModal) {
         this.imageObserver = new MutationObserver(
           () => this.renderImageIdentity()
@@ -359,6 +588,7 @@
     scoreBody;
     scoreScroll;
     observer;
+    review;
     imageModal;
     imageObserver;
     axisFilters = /* @__PURE__ */ new Map();
@@ -665,6 +895,7 @@
         }
         this.reference.value = this.order.value === "reference" ? this.lastReference : "";
         this.badges.checked = saved.badges === true;
+        this.review.onlyHidden.checked = saved.onlyHiddenImages === true;
         this.panel.open = saved.panelOpen !== false;
         const visibility = saved.axisVisibility ?? {
           ...saved.rowVisibility,
@@ -692,6 +923,7 @@
             customOrder: this.customOrder,
             imagesAcross: this.imagesAcross,
             badges: this.badges.checked,
+            onlyHiddenImages: this.review.onlyHidden.checked,
             panelOpen: this.panel.open,
             axisVisibility: Object.fromEntries(
               rawData.axes.map((axis) => [
@@ -759,6 +991,7 @@
       return result;
     }
     render() {
+      this.review.render();
       this.cancelColumnDrag();
       this.applyImageSizing();
       const roles = /* @__PURE__ */ new Map();
@@ -938,10 +1171,24 @@
   if (typeof window !== "undefined") {
     window.RunningGridSimilarityMath = RunningGridSimilarityMath;
     window.RunningGridSimilarityPage = RunningGridSimilarityPage;
-    if (window.runningGridSimilarityData && typeof document !== "undefined") {
-      window.runningGridSimilarityPage = new RunningGridSimilarityPage(
-        window.runningGridSimilarityData
-      );
+    window.addEventListener(
+      "keydown",
+      (event) => window.runningGridSimilarityPage?.review?.handleKey(event),
+      true
+    );
+    const initialize = () => {
+      if (window.runningGridSimilarityData) {
+        window.runningGridSimilarityPage = new RunningGridSimilarityPage(
+          window.runningGridSimilarityData
+        );
+      }
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initialize, {
+        once: true
+      });
+    } else {
+      initialize();
     }
   }
 })();

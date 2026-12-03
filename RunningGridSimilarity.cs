@@ -319,7 +319,7 @@ public partial class GridTweaksExtension
             File.Copy(Path.Combine(SimilarityExtensionFolder, "Assets", asset), Path.Combine(folder, asset), true);
         }
         string version = Guid.NewGuid().ToString("N");
-        return html.Replace("</head>", $"<link rel=\"stylesheet\" href=\"similarity-page.css?v={version}\"></head>")
-            .Replace("</body>", $"<script src=\"similarity-data.js?v={version}\"></script><script src=\"similarity-page.js?v={version}\"></script></body>");
+        return html.Replace("</head>", $"<link rel=\"stylesheet\" href=\"similarity-page.css?v={version}\"><script src=\"similarity-page.js?v={version}\"></script></head>")
+            .Replace("</body>", $"<script src=\"similarity-data.js?v={version}\"></script></body>");
     }
 }
