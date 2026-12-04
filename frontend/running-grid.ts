@@ -60,6 +60,13 @@ interface RunningGridGetResponse {
     live?: RunningGridLiveOutput;
 }
 
+interface RunningGridChangesPreview {
+    axes: { title: string; values: string[] }[];
+    images: number;
+    remainingCells: number;
+    previewToken: string;
+}
+
 interface RunningGridResponses {
     RunningGridList: { galleries: RunningGridSummary[] };
     RunningGridGet: RunningGridGetResponse;
@@ -76,6 +83,8 @@ interface RunningGridResponses {
     RunningGridDelete: { success: boolean };
     RunningGridCancel: { success: boolean };
     RunningGridSimilarity: { success: boolean; started: boolean };
+    RunningGridPreviewChanges: RunningGridChangesPreview;
+    RunningGridApplyChanges: { success: boolean };
 }
 
 type RunningGridMutation = Exclude<
@@ -85,6 +94,8 @@ type RunningGridMutation = Exclude<
     | "RunningGridFilterValues"
     | "RunningGridCreate"
     | "RunningGridDelete"
+    | "RunningGridPreviewChanges"
+    | "RunningGridApplyChanges"
 >;
 
 interface CoreAxisInput {
@@ -219,6 +230,18 @@ export class RunningGridHelper {
     valueType!: HTMLSelectElement;
     values!: HTMLDivElement;
     valueFill!: HTMLButtonElement;
+    changesDialog!: HTMLDialogElement;
+    changesInput!: HTMLTextAreaElement;
+    changesStatus!: HTMLElement;
+    changesResult!: HTMLElement;
+    changesPreviewButton!: HTMLButtonElement;
+    changesApplyButton!: HTMLButtonElement;
+    changesCancelButton!: HTMLButtonElement;
+    changesGalleryId: string | null = null;
+    changesVersion = 0;
+    pendingChanges: { source: string; token: string } | null = null;
+    previewingChanges = false;
+    applyingChanges = false;
 
     request<Route extends keyof RunningGridResponses>(
         route: Route,
@@ -270,6 +293,7 @@ export class RunningGridHelper {
                     <div class="running-grid-gallery-actions">
                         <a class="running-grid-open" target="_blank" rel="noopener" hidden>Open gallery <span aria-hidden="true">↗</span></a>
                         <button type="button" class="basic-button running-grid-page-refresh">Refresh gallery page</button>
+                        <button type="button" class="basic-button running-grid-import">Import changes…</button>
                         <button type="button" class="basic-button running-grid-delete">Delete gallery…</button>
                     </div>
                 </div>
@@ -329,7 +353,22 @@ export class RunningGridHelper {
                     <p class="running-grid-members-empty" hidden>No columns yet. Add values above to get started.</p>
                     <div class="running-grid-members" role="list" aria-label="Gallery column order"></div>
                 </section>
-            </div>`;
+            </div>
+            <dialog class="running-grid-changes-dialog" aria-labelledby="running-grid-changes-title">
+                <h4 id="running-grid-changes-title">Import gallery changes</h4>
+                <p class="running-grid-hint running-grid-changes-gallery"></p>
+                <label class="running-grid-field" for="running-grid-changes-input">
+                    Changeset JSON
+                    <textarea id="running-grid-changes-input" rows="8" spellcheck="false" autofocus></textarea>
+                </label>
+                <p class="running-grid-changes-status" role="status"></p>
+                <section class="running-grid-changes-result" aria-label="Changeset preview" hidden></section>
+                <div class="running-grid-toolbar">
+                    <button type="button" class="basic-button running-grid-changes-cancel">Cancel</button>
+                    <button type="button" class="basic-button running-grid-changes-preview">Preview changes</button>
+                    <button type="button" class="basic-button btn-primary running-grid-changes-apply" hidden>Apply Changes</button>
+                </div>
+            </dialog>`;
         this.selector = query<HTMLSelectElement>(
             this.root,
             ".running-grid-selector",
@@ -349,6 +388,7 @@ export class RunningGridHelper {
             ".running-grid-members",
         );
         this.createValueEditor();
+        this.registerChangesDialog();
         this.members.addEventListener("pointerdown", (event) =>
             this.startColumnDrag(event),
         );
@@ -376,6 +416,7 @@ export class RunningGridHelper {
             filter: () => this.keepOnlyNewValues(),
             compare: () => this.refreshOverrides(),
             analyze: () => this.analyzeSimilarity(),
+            import: () => this.openChangesDialog(),
             "page-refresh": () => {
                 this.mutate(
                     "RunningGridSimilarity",
@@ -573,12 +614,238 @@ export class RunningGridHelper {
         this.message.classList.toggle("running-grid-error", error);
     }
 
+    registerChangesDialog() {
+        this.changesDialog = query(this.root, ".running-grid-changes-dialog");
+        this.changesInput = query(this.changesDialog, "textarea");
+        this.changesStatus = query(this.root, ".running-grid-changes-status");
+        this.changesResult = query(this.root, ".running-grid-changes-result");
+        this.changesPreviewButton = query(
+            this.root,
+            ".running-grid-changes-preview",
+        );
+        this.changesApplyButton = query(
+            this.root,
+            ".running-grid-changes-apply",
+        );
+        this.changesCancelButton = query(
+            this.root,
+            ".running-grid-changes-cancel",
+        );
+        this.changesInput.addEventListener("input", () =>
+            this.clearChangesPreview(),
+        );
+        this.changesPreviewButton.addEventListener("click", () =>
+            this.previewChanges(),
+        );
+        this.changesApplyButton.addEventListener("click", () =>
+            this.applyChanges(),
+        );
+        this.changesCancelButton.addEventListener("click", () => {
+            this.clearChangesPreview();
+            this.changesDialog.close();
+        });
+        this.changesDialog.addEventListener("cancel", (event) => {
+            if (this.applyingChanges) {
+                event.preventDefault();
+            } else {
+                this.clearChangesPreview();
+            }
+        });
+    }
+
+    openChangesDialog() {
+        if (!this.gallery || this.changesDialog.open) {
+            return;
+        }
+        this.changesGalleryId = this.gallery.Id;
+        query<HTMLElement>(
+            this.changesDialog,
+            ".running-grid-changes-gallery",
+        ).textContent = this.gallery.Title;
+        this.changesInput.value = "";
+        this.clearChangesPreview();
+        this.changesDialog.showModal();
+    }
+
+    clearChangesPreview() {
+        this.changesVersion++;
+        this.pendingChanges = null;
+        this.previewingChanges = false;
+        this.changesResult.hidden = true;
+        this.changesResult.replaceChildren();
+        this.changesStatus.textContent = "";
+        this.changesStatus.classList.remove("running-grid-error");
+        this.updateChangesControls();
+    }
+
+    updateChangesControls() {
+        const disabled =
+            this.busy ||
+            this.summary?.running ||
+            this.summary?.similarity_running ||
+            this.gallery?.Id !== this.changesGalleryId ||
+            !permissions.hasPermission("gridgen_save_grids") ||
+            !permissions.hasPermission("user_delete_image");
+        this.changesInput.readOnly = this.applyingChanges;
+        this.changesCancelButton.disabled = this.applyingChanges;
+        this.changesPreviewButton.disabled =
+            !!disabled ||
+            this.previewingChanges ||
+            !this.changesInput.value.trim();
+        this.changesApplyButton.hidden =
+            !this.pendingChanges && !this.applyingChanges;
+        this.changesApplyButton.disabled =
+            !!disabled || this.previewingChanges || !this.pendingChanges;
+    }
+
+    async previewChanges() {
+        const id = this.changesGalleryId;
+        if (
+            !id ||
+            !this.changesDialog.open ||
+            this.changesPreviewButton.disabled
+        ) {
+            return;
+        }
+        const source = this.changesInput.value;
+        this.clearChangesPreview();
+        const version = this.changesVersion;
+        this.previewingChanges = true;
+        this.changesStatus.textContent = "Preparing preview…";
+        this.updateChangesControls();
+        try {
+            const result = await this.request("RunningGridPreviewChanges", {
+                id,
+                changeset: source,
+            });
+            if (version !== this.changesVersion) {
+                return;
+            }
+            this.pendingChanges = { source, token: result.previewToken };
+            this.renderChangesPreview(result);
+            this.changesStatus.textContent =
+                "Preview ready. Review the changes before applying.";
+        } catch (error) {
+            if (version === this.changesVersion) {
+                this.changesStatus.textContent = errorMessage(error);
+                this.changesStatus.classList.add("running-grid-error");
+            }
+        } finally {
+            if (version === this.changesVersion) {
+                this.previewingChanges = false;
+                this.updateChangesControls();
+            }
+        }
+    }
+
+    renderChangesPreview(result: RunningGridChangesPreview) {
+        const heading = document.createElement("h5");
+        heading.textContent = "Changes to apply";
+        const cells = document.createElement("p");
+        cells.textContent =
+            result.remainingCells === 0
+                ? "No active cells remain in the resulting gallery."
+                : `${result.remainingCells.toLocaleString()} remaining cell${result.remainingCells === 1 ? "" : "s"}`;
+        cells.classList.toggle(
+            "running-grid-error",
+            result.remainingCells === 0,
+        );
+        const images = document.createElement("p");
+        images.classList.toggle("running-grid-error", result.images > 0);
+        images.textContent =
+            result.images === 0
+                ? "No saved images will be deleted."
+                : `${result.images.toLocaleString()} saved image${result.images === 1 ? "" : "s"} will be permanently deleted.`;
+        const removed = document.createElement("h6");
+        removed.textContent = "Axis values to remove";
+        const axes = document.createElement("dl");
+        for (const axis of result.axes) {
+            const title = document.createElement("dt");
+            title.textContent = axis.title;
+            const values = document.createElement("dd");
+            const list = document.createElement("ul");
+            for (const title of axis.values) {
+                const value = document.createElement("li");
+                value.textContent = title;
+                list.append(value);
+            }
+            values.append(list);
+            axes.append(title, values);
+        }
+        this.changesResult.replaceChildren(
+            heading,
+            images,
+            cells,
+            removed,
+            axes,
+        );
+        this.changesResult.hidden = false;
+    }
+
+    async applyChanges() {
+        const id = this.changesGalleryId;
+        const changes = this.pendingChanges;
+        if (
+            !id ||
+            !changes ||
+            !this.changesDialog.open ||
+            this.changesApplyButton.disabled
+        ) {
+            return;
+        }
+        if (this.changesInput.value !== changes.source) {
+            this.clearChangesPreview();
+            return;
+        }
+        this.busy = true;
+        this.applyingChanges = true;
+        this.changesStatus.textContent = "Applying changes…";
+        this.updateControls();
+        try {
+            const result = await this.request("RunningGridApplyChanges", {
+                id,
+                changeset: changes.source,
+                previewToken: changes.token,
+            });
+            if (!result.success) {
+                throw new Error("The changes could not be applied.");
+            }
+            if (this.changesDialog.open && this.changesGalleryId === id) {
+                this.clearChangesPreview();
+                this.changesDialog.close();
+            }
+            if (this.selector.value === id) {
+                this.say("Gallery changes applied.");
+                await this.load(id);
+            }
+        } catch (error) {
+            if (this.changesDialog.open && this.changesGalleryId === id) {
+                this.clearChangesPreview();
+                this.changesStatus.textContent = `${errorMessage(error)} Preview the changes again before applying.`;
+                this.changesStatus.classList.add("running-grid-error");
+            }
+        } finally {
+            this.busy = false;
+            this.applyingChanges = false;
+            this.updateControls();
+            if (!this.changesDialog.open && this.selector.value === id) {
+                query<HTMLButtonElement>(
+                    this.root,
+                    ".running-grid-import",
+                ).focus();
+            }
+        }
+    }
+
     updateControls() {
         const running =
             this.summary?.running || this.summary?.similarity_running || false;
         const canSave = permissions.hasPermission("gridgen_save_grids");
         const changesDisabled = this.busy || running || !canSave;
         const valuesDisabled = changesDisabled || !this.gallery;
+        query<HTMLButtonElement>(this.root, ".running-grid-import").disabled =
+            valuesDisabled || !permissions.hasPermission("user_delete_image");
+        this.updateChangesControls();
         query<HTMLButtonElement>(this.root, ".running-grid-add").disabled =
             changesDisabled;
         query<HTMLButtonElement>(
@@ -688,6 +955,10 @@ export class RunningGridHelper {
 
     async load(id: string) {
         this.cancelColumnDrag();
+        if (this.changesDialog.open && this.changesGalleryId !== id) {
+            this.clearChangesPreview();
+            this.changesDialog.close();
+        }
         clearTimeout(this.pollTimer);
         const version = ++this.loadVersion;
         if (this.overrideGalleryId !== id) {

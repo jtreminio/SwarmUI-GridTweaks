@@ -16,6 +16,8 @@ export interface RequestInput {
     action?: string;
     automatic?: boolean;
     overrides?: Record<string, unknown>;
+    changeset?: string;
+    previewToken?: string;
 }
 
 interface Response {
@@ -31,6 +33,10 @@ interface Response {
     remaining?: number;
     moved?: boolean;
     started?: boolean;
+    axes?: { title: string; values: string[] }[];
+    images?: number;
+    remainingCells?: number;
+    previewToken?: string;
 }
 
 export interface RunningGridTestState {

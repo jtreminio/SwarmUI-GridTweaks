@@ -313,6 +313,10 @@ public partial class GridTweaksExtension
             result = new JObject();
         }
         result = CurrentSimilarity(doc, result);
+        result["galleryId"] = doc.Id;
+        result["axesFingerprint"] = GalleryFingerprint(doc);
+        result["skippedValues"] = new JObject(doc.Axes.Select((axis, i) => new JProperty($"axis{i}",
+            new JArray(axis.Values.Where(v => v.Skip).Select(RunningGridDocument.Segment)))));
         WriteAtomic(Path.Combine(folder, "similarity-data.js"), "window.runningGridSimilarityData = " + result.ToString(Formatting.None) + ";");
         foreach (string asset in new[] { "similarity-page.js", "similarity-page.css" })
         {

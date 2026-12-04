@@ -14,7 +14,7 @@
     text-align: left;
     isolation: isolate;
 }
-.running-similarity-toolbar, .running-similarity-controls, .running-similarity-size-controls {
+.running-similarity-toolbar, .running-similarity-controls, .running-similarity-size-controls, .running-similarity-export-controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -47,6 +47,21 @@
 .running-similarity button { background: #333; color: #eee; border: 1px solid #666; border-radius: .3rem; padding: .3rem .55rem; font-size: .85rem; }
 .running-similarity button:disabled { opacity: .5; }
 .running-similarity-status { margin: .65rem 0 0; }
+.running-similarity-export { margin-top: .85rem; padding-top: .85rem; border-top: 1px solid #444; }
+.running-similarity-export-status { margin: 0; }
+.running-similarity-export-status:not(:empty) { margin-top: .5rem; }
+.running-similarity-changeset {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: .5rem;
+    padding: .4rem;
+    border: 1px solid #777;
+    border-radius: .25rem;
+    background: #222;
+    color: inherit;
+    font-family: monospace;
+    resize: vertical;
+}
 .running-similarity-scroll, .running-similarity-axis-values { box-sizing: border-box; overflow: auto; min-height: 2rem; max-height: max-content; }
 .running-similarity button.running-similarity-height { display: block; margin: .25rem auto 0; padding: .15rem .85rem; cursor: ns-resize; touch-action: none; user-select: none; }
 .running-similarity-scroll { height: 22rem; border: 1px solid #444; border-radius: .3rem; isolation: isolate; }

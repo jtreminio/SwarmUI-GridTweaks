@@ -391,6 +391,91 @@ async function createSavedGallery(page: Page) {
     );
 }
 
+test("imports gallery changes only after previewing the current JSON", async ({
+    page,
+}) => {
+    await createSavedGallery(page);
+    await page.evaluate(() => {
+        const originalRequest = window.genericRequest;
+        window.genericRequest = (route, input, success, depth, failure) => {
+            if (route === "RunningGridPreviewChanges") {
+                calls.push({ route, input });
+                setTimeout(
+                    () =>
+                        success({
+                            axes: [
+                                { title: "Model", values: ["Imported model"] },
+                            ],
+                            images: 1,
+                            remainingCells: 2,
+                            previewToken: "test-preview",
+                        }),
+                    0,
+                );
+            } else if (route === "RunningGridApplyChanges") {
+                calls.push({ route, input });
+                gallery.Axes[0].Values[0].Title = "Imported model";
+                success({ success: true });
+            } else {
+                originalRequest(route, input, success, depth, failure);
+            }
+        };
+    });
+    const importButton = page.getByRole("button", { name: "Import changes…" });
+    const dialog = page.getByRole("dialog", { name: "Import gallery changes" });
+    const input = dialog.getByRole("textbox", { name: "Changeset JSON" });
+    const preview = dialog.getByRole("button", { name: "Preview changes" });
+    const apply = dialog.getByRole("button", { name: "Apply Changes" });
+    await importButton.click();
+    await expect(input).toBeFocused();
+    await expect(preview).toBeDisabled();
+    await input.fill("{}");
+    await preview.click();
+    await expect(dialog.getByText("2 remaining cells")).toBeVisible();
+    await expect(
+        dialog.getByText("1 saved image will be permanently deleted."),
+    ).toBeVisible();
+    await expect(dialog.getByText("Imported model")).toBeVisible();
+    await expect(apply).toBeEnabled();
+    await input.fill('{ "edited": true }');
+    await expect(apply).toBeHidden();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(importButton).toBeFocused();
+    expect(
+        await page.evaluate(() =>
+            calls.filter((call) => call.route === "RunningGridApplyChanges"),
+        ),
+    ).toEqual([]);
+
+    await importButton.click();
+    await expect(input).toHaveValue("");
+    const changeset = '{ "revised": true }';
+    await input.fill(changeset);
+    await preview.click();
+    await apply.click();
+    await expect(dialog).toBeHidden();
+    await expect(
+        page.locator(".running-grid .running-grid-message"),
+    ).toHaveText("Gallery changes applied.");
+    await expect(
+        page.locator(".running-grid-members").getByText("Imported model"),
+    ).toBeVisible();
+    expect(
+        await page.evaluate(() =>
+            calls.filter((call) => call.route === "RunningGridApplyChanges"),
+        ),
+    ).toEqual([
+        {
+            route: "RunningGridApplyChanges",
+            input: {
+                id: await page.locator(".running-grid-selector").inputValue(),
+                changeset,
+                previewToken: "test-preview",
+            },
+        },
+    ]);
+});
+
 async function dragTo(
     page: Page,
     source: Locator,

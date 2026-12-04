@@ -15,6 +15,7 @@ export class ImageReview {
     private active: HTMLElement | null = null;
     private tabStop: HTMLElement | null = null;
     private hovered: HTMLElement | null = null;
+    private hoverMarkOrigin: HTMLElement | null = null;
     private temporary = false;
 
     constructor(
@@ -22,7 +23,9 @@ export class ImageReview {
         readonly onlyHidden: HTMLInputElement,
         private readonly message: HTMLElement,
         private readonly modal: HTMLElement | null,
+        private readonly onMarksChanged: () => void,
     ) {
+        table.tabIndex = -1;
         try {
             for (let i = 0; i < localStorage.length; i++) {
                 const key = localStorage.key(i);
@@ -50,6 +53,7 @@ export class ImageReview {
                 return;
             }
             this.render();
+            this.onMarksChanged();
         });
         table.addEventListener("pointermove", (event) => {
             this.hovered =
@@ -75,7 +79,14 @@ export class ImageReview {
         onlyHidden.addEventListener("change", () => this.render());
     }
 
+    markedPaths(): ReadonlySet<string> {
+        return this.marks;
+    }
+
     private select(image: HTMLElement | null) {
+        if (image) {
+            this.hoverMarkOrigin = null;
+        }
         this.active?.classList.remove("running-grid-image-active");
         if (this.tabStop) {
             this.tabStop.tabIndex = -1;
@@ -114,6 +125,13 @@ export class ImageReview {
             }
         }
         this.select(active);
+        if (
+            this.hoverMarkOrigin &&
+            (!this.table.contains(this.hoverMarkOrigin) ||
+                this.hoverMarkOrigin.matches(availableSelector))
+        ) {
+            this.hoverMarkOrigin = null;
+        }
         this.table.classList.toggle(
             "running-grid-hidden-only",
             this.onlyHidden.checked,
@@ -151,12 +169,15 @@ export class ImageReview {
         return null;
     }
 
-    private toggleMark(image: HTMLElement) {
+    private nextInReadingOrder(image: HTMLElement) {
         const available = [
             ...this.table.querySelectorAll<HTMLElement>(availableSelector),
         ];
         const index = available.indexOf(image);
-        const next = available[index + 1] ?? available[index - 1] ?? null;
+        return available[index + 1] ?? available[index - 1] ?? null;
+    }
+
+    private toggleMark(image: HTMLElement) {
         const path = image.dataset.img_path as string;
         const restore = this.marks.delete(path);
         if (!restore) {
@@ -172,7 +193,7 @@ export class ImageReview {
             this.temporary = true;
         }
         this.render();
-        return next;
+        this.onMarksChanged();
     }
 
     handleKey(event: KeyboardEvent) {
@@ -202,8 +223,13 @@ export class ImageReview {
         ) {
             return;
         }
-        if (event.key === "Escape" && !popup && this.active) {
+        if (
+            event.key === "Escape" &&
+            !popup &&
+            (this.active || this.hoverMarkOrigin)
+        ) {
             this.select(null);
+            this.hoverMarkOrigin = null;
             this.hovered = null;
             if (
                 document.activeElement instanceof HTMLElement &&
@@ -226,11 +252,12 @@ export class ImageReview {
             ? popoverLastImg
             : mark
               ? (this.hovered ?? this.active)
-              : (this.active ?? this.hovered);
+              : (this.active ?? this.hoverMarkOrigin ?? this.hovered);
         if (
             !(image instanceof HTMLElement) ||
             !this.table.contains(image) ||
-            !image.matches(availableSelector)
+            (!(direction && image === this.hoverMarkOrigin) &&
+                !image.matches(availableSelector))
         ) {
             return;
         }
@@ -239,9 +266,20 @@ export class ImageReview {
         if (mark && event.repeat) {
             return;
         }
+        if (mark && !popup && image === this.hovered) {
+            this.hovered = null;
+            this.select(null);
+            this.hoverMarkOrigin = image;
+            this.table.focus({ preventScroll: true });
+            this.toggleMark(image);
+            return;
+        }
         const next = direction
             ? this.neighbor(image, direction)
-            : this.toggleMark(image);
+            : this.nextInReadingOrder(image);
+        if (mark) {
+            this.toggleMark(image);
+        }
         if (direction && !next) {
             return;
         }

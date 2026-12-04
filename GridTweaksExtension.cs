@@ -22,6 +22,7 @@ public partial class GridTweaksExtension : Extension
 
     private class GalleryGate
     {
+        public byte[] RemovalPreviewKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         public bool Running;
         public CancellationTokenSource SimilarityCancellation;
         public string SimilarityProgress;
@@ -52,6 +53,8 @@ public partial class GridTweaksExtension : Extension
         API.RegisterAPICall(RunningGridCreate, true, PermSaveGrids);
         API.RegisterAPICall(RunningGridDelete, true, PermSaveGrids);
         API.RegisterAPICall(RunningGridAppend, true, PermSaveGrids);
+        API.RegisterAPICall(RunningGridPreviewChanges, false, PermSaveGrids);
+        API.RegisterAPICall(RunningGridApplyChanges, true, PermSaveGrids);
         API.RegisterAPICall(RunningGridMembership, true, PermSaveGrids);
         API.RegisterAPICall(RunningGridMoveValue, true, PermSaveGrids);
         API.RegisterAPICall(RunningGridRun, true, PermGenerateGrids);
@@ -571,48 +574,14 @@ public partial class GridTweaksExtension : Extension
             {
                 throw new SwarmUserErrorException("Deleted columns cannot be restored. Add their values again to create new columns.");
             }
-            RunningGridAxis axis = doc.Axes[0];
-            List<RunningGridValue> selected = axis.Values.Where(v => valueIds.Contains(v.Id)).ToList();
-            if (!session.User.HasPermission(Permissions.UserDeleteImage))
-            {
-                throw new SwarmUserErrorException("Deleting gallery results requires the User Delete Image permission.");
-            }
-            if (selected.Count != valueIds.Distinct().Count() || selected.Count == 0)
+            RequireRemovalPermission(session);
+            HashSet<string>[] ids = doc.Axes.Select(_ => new HashSet<string>()).ToArray();
+            ids[0].UnionWith(valueIds ?? []);
+            if (ids[0].Count == 0 || !ids[0].IsSubsetOf(doc.Axes[0].Values.Select(v => v.Id)))
             {
                 throw new SwarmUserErrorException("Select valid axis values.");
             }
-            axis.Values.RemoveAll(value => valueIds.Contains(value.Id));
-            gate.RunId = "";
-            gate.Outputs.Clear();
-            gate.Progress.Clear();
-            gate.FinishedBatches.Clear();
-            foreach (string stem in doc.Completed.Keys.Where(p => selected.Any(v => RunningGridDocument.Includes(p, 0, v))).ToArray())
-            {
-                doc.RemoveCell(stem);
-            }
-            Save(session, doc);
-            Publish(session, doc, BuildGrid(session, doc));
-            string folder = Folder(session, doc);
-            foreach (string path in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                string relative = Path.GetRelativePath(folder, path).Replace('\\', '/');
-                if (selected.Any(v => RunningGridDocument.Includes(relative, 0, v)))
-                {
-                    // Host caches may have open handles; delete records, not database files.
-                    if (Path.GetFileName(path) is "swarm_metadata.ldb" or "swarm_metadata-log.ldb" or "image_metadata.ldb" or "image_metadata-log.ldb")
-                    {
-                        continue;
-                    }
-                    File.Delete(path);
-                    string absolute = Path.GetFullPath(path);
-                    string metadataFolder = Program.ServerSettings.Metadata.ImageMetadataPerFolder ? Path.GetDirectoryName(absolute) : Program.DataDir;
-                    // RemoveMetadataFor creates missing databases.
-                    if (OutputMetadataTracker.Databases.ContainsKey(metadataFolder) || File.Exists(Path.Combine(metadataFolder, "swarm_metadata.ldb")))
-                    {
-                        OutputMetadataTracker.RemoveMetadataFor(absolute.Replace('\\', '/'));
-                    }
-                }
-            }
+            ApplyRemoval(session, gate, doc, PlanRemoval(session, doc, ids));
             return new JObject { ["success"] = true };
         }
     });
@@ -774,7 +743,10 @@ public partial class GridTweaksExtension : Extension
         }
         if (grid.Axes.Any(a => a.Values.Count == 0))
         {
-            html = $"<!doctype html><html><head><meta charset=\"utf-8\"><title>{WebUtility.HtmlEncode(doc.Title)}</title></head><body><h1>{WebUtility.HtmlEncode(doc.Title)}</h1><p>This gallery has an empty axis. Add values in Grid Tweaks.</p></body></html>";
+            string emptyMessage = grid.Axes.Skip(1).Any(a => a.Values.Count == 0)
+                ? "This gallery has an empty fixed axis and contains no image combinations."
+                : "This gallery has an empty axis. Add values in Grid Tweaks.";
+            html = $"<!doctype html><html><head><meta charset=\"utf-8\"><title>{WebUtility.HtmlEncode(doc.Title)}</title></head><body><h1>{WebUtility.HtmlEncode(doc.Title)}</h1><p>{emptyMessage}</p></body></html>";
         }
         WriteAtomic(Path.Combine(folder, "data.js"), "rawData = " + grid.Runner.BuildJson(grid.InitialParams, !Gates[$"{session.User.UserID}/{doc.Id}"].Running));
         html = PublishSimilarity(session, doc, html);

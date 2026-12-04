@@ -13,6 +13,9 @@ export interface SimilarityPair {
 }
 
 export interface SimilarityData {
+    galleryId?: string;
+    axesFingerprint?: string;
+    skippedValues?: Record<string, string[]>;
     expected_rows: number;
     pairs: SimilarityPair[];
 }
@@ -258,6 +261,7 @@ export class RunningGridSimilarityPage {
     private identityImage?: HTMLImageElement;
     private imageNameExpanded = false;
     private columnDrag: ColumnDrag | null = null;
+    private changesetText = "";
 
     constructor(public readonly data: SimilarityData) {
         const axis = typeof rawData === "undefined" ? null : rawData.axes[0];
@@ -288,6 +292,9 @@ export class RunningGridSimilarityPage {
         this.panel.className = "running-similarity";
         this.panel.open = true;
         this.panel.setAttribute("aria-label", "Grid view");
+        const changesetHint = data.axesFingerprint
+            ? "Export unchecked axis values and rows or columns with every image X-marked across the full grid."
+            : "Export unchecked axis values. Refresh the gallery page from Grid Tweaks to include complete X-marked rows and columns.";
         this.panel.innerHTML = `
             <summary class="running-similarity-summary">View <span class="running-similarity-count"></span></summary>
             <div class="running-similarity-content">
@@ -321,6 +328,14 @@ export class RunningGridSimilarityPage {
                     <thead><tr><th scope="col" aria-label="Reorder"></th><th scope="col">Show</th><th scope="col" class="running-similarity-comparison-axis"></th><th scope="col">Compared with</th><th scope="col" title="Average LPIPS across matching images from these two columns. Lower means more alike.">Difference ↓</th></tr></thead>
                     <tbody></tbody></table></div>
             <div class="running-similarity-axis-filters"></div>
+            <div class="running-similarity-export" hidden>
+                <div class="running-similarity-export-controls">
+                    <button type="button" class="running-similarity-copy-changeset" disabled>Copy changeset</button>
+                    <span class="running-similarity-hint">${changesetHint}</span>
+                </div>
+                <p class="running-similarity-export-status running-similarity-hint" role="status"></p>
+                <textarea class="running-similarity-changeset" aria-label="Changeset JSON" rows="6" readonly hidden spellcheck="false"></textarea>
+            </div>
             <p class="running-similarity-status" role="status" hidden></p>
             </div>`;
         this.table.closest(".image_table_box")?.before(this.panel);
@@ -409,6 +424,9 @@ export class RunningGridSimilarityPage {
         );
         resetVisibility.textContent = `Show all ${axis.title} values`;
         resetVisibility.addEventListener("click", () => showAllValues(axis));
+        this.control<HTMLButtonElement>(
+            ".running-similarity-copy-changeset",
+        ).addEventListener("click", () => void this.copyChangeset());
         for (const otherAxis of rawData.axes.slice(1)) {
             this.addAxisFilter(otherAxis);
         }
@@ -441,6 +459,7 @@ export class RunningGridSimilarityPage {
             this.control(".running-similarity-only-hidden"),
             this.control(".running-similarity-review-status"),
             this.imageModal,
+            () => this.renderChangeset(),
         );
         this.review.onlyHidden.addEventListener("change", () =>
             this.savePreferences(),
@@ -961,6 +980,7 @@ export class RunningGridSimilarityPage {
     }
 
     render() {
+        this.renderChangeset();
         this.review.render();
         this.cancelColumnDrag();
         this.applyImageSizing();
@@ -1098,6 +1118,148 @@ export class RunningGridSimilarityPage {
         this.savePreferences();
     }
 
+    private renderChangeset() {
+        const galleryId =
+            this.data.galleryId ||
+            window.location.pathname.match(
+                /\/Grids\/RunningGrid\/[\da-f]{64}\/([\da-f]{32})(?:\/index\.html|\/)?$/i,
+            )?.[1];
+        if (!galleryId) {
+            return;
+        }
+        const axesFingerprint = this.data.axesFingerprint;
+        const coverage = axesFingerprint ? this.getMarkedCoverage() : [];
+        const remove = rawData.axes
+            .map((axis, index) => {
+                const values: string[] = [];
+                const markedValues: string[] = [];
+                for (const { key } of axis === this.axis
+                    ? this.original
+                    : axis.values) {
+                    if (!canShowVal(axis.id, key)) {
+                        values.push(key);
+                    } else if (coverage[index]?.has(key)) {
+                        markedValues.push(key);
+                    }
+                }
+                return {
+                    axis: axis.id,
+                    values,
+                    ...(markedValues.length ? { markedValues } : {}),
+                };
+            })
+            .filter(
+                ({ values, markedValues }) =>
+                    values.length || markedValues?.length,
+            );
+        const json = remove.length
+            ? JSON.stringify(
+                  {
+                      format: "gridtweaks-changeset",
+                      version: 1,
+                      galleryId,
+                      ...(remove.some(({ markedValues }) => markedValues)
+                          ? { axesFingerprint }
+                          : {}),
+                      remove,
+                  },
+                  null,
+                  2,
+              )
+            : "";
+        this.control<HTMLElement>(".running-similarity-export").hidden = false;
+        if (json === this.changesetText) {
+            return;
+        }
+        this.changesetText = json;
+        this.control<HTMLButtonElement>(
+            ".running-similarity-copy-changeset",
+        ).disabled = !json;
+        this.control(".running-similarity-export-status").textContent = "";
+        const output = this.control<HTMLTextAreaElement>(
+            ".running-similarity-changeset",
+        );
+        output.hidden = true;
+        output.value = "";
+    }
+
+    private getMarkedCoverage(): Set<string>[] {
+        const markedPaths = this.review.markedPaths();
+        if (!markedPaths.size) {
+            return [];
+        }
+        const activeKeys = rawData.axes.map((axis) => {
+            const skipped = new Set(this.data.skippedValues?.[axis.id]);
+            return new Set(
+                axis.values
+                    .map(({ key }) => key)
+                    .filter((key) => !skipped.has(key)),
+            );
+        });
+        const combinations = activeKeys.reduce(
+            (count, keys) => count * keys.size,
+            1,
+        );
+        if (!combinations || !Number.isSafeInteger(combinations)) {
+            return [];
+        }
+        // Each valid path contributes once to the count for each axis value it contains.
+        const byAxis = activeKeys.map(() => new Map<string, number>());
+        for (const path of markedPaths) {
+            const keys = path.split("/");
+            if (
+                keys.length !== activeKeys.length ||
+                !keys.every((key, index) => activeKeys[index].has(key))
+            ) {
+                continue;
+            }
+            for (const [index, key] of keys.entries()) {
+                const counts = byAxis[index];
+                counts.set(key, (counts.get(key) ?? 0) + 1);
+            }
+        }
+        return byAxis.map((counts, index) => {
+            const required = combinations / activeKeys[index].size;
+            const fullyMarked = new Set<string>();
+            for (const [key, count] of counts) {
+                if (count === required) {
+                    fullyMarked.add(key);
+                }
+            }
+            return fullyMarked;
+        });
+    }
+
+    private async copyChangeset() {
+        const json = this.changesetText;
+        if (!json) {
+            return;
+        }
+        const status = this.control(".running-similarity-export-status");
+        const output = this.control<HTMLTextAreaElement>(
+            ".running-similarity-changeset",
+        );
+        if (navigator.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(json);
+                if (json === this.changesetText) {
+                    output.hidden = true;
+                    status.textContent = "Changeset copied.";
+                }
+                return;
+            } catch {
+                // Clipboard access may be denied. Let the user copy the JSON.
+            }
+        }
+        if (json === this.changesetText) {
+            output.value = json;
+            output.hidden = false;
+            output.focus();
+            output.select();
+            status.textContent = "Copy the selected changeset JSON.";
+        }
+    }
+
     private addAxisFilter(axis: GridViewerAxis) {
         const section = document.createElement("section");
         section.className = "running-similarity-axis-filter";
@@ -1188,7 +1350,62 @@ export class RunningGridSimilarityPage {
     }
 }
 
+// Core's auto-loc fragment contains five switches, four layout slots, then
+// one selected key per axis. Its trailing hide entries refer to whole axis values.
+function reconcileGalleryLocation(axes: GridViewerAxis[]) {
+    const original = window.location.hash;
+    if (!original.startsWith("#auto-loc,")) {
+        return;
+    }
+    const [layout, ...options] = original.split("&");
+    const valid = new Set(
+        axes.flatMap((axis) =>
+            axis.values.map((value) => `${axis.id},${value.key}`),
+        ),
+    );
+    const retained = options.filter(
+        (option) => !option.startsWith("hide=") || valid.has(option.slice(5)),
+    );
+    const fields = layout.split(",");
+    const selectedStart = 10;
+    if (fields.length === selectedStart + axes.length) {
+        const hidden = new Set(retained);
+        for (const [index, axis] of axes.entries()) {
+            const position = selectedStart + index;
+            if (!valid.has(`${axis.id},${fields[position]}`)) {
+                const fallback =
+                    axis.values.find(
+                        (value) => !hidden.has(`hide=${axis.id},${value.key}`),
+                    ) ?? axis.values[0];
+                if (fallback) {
+                    fields[position] = fallback.key;
+                }
+            }
+        }
+    }
+    const repaired = [fields.join(","), ...retained].join("&");
+    if (repaired !== original) {
+        history.replaceState(history.state, "", repaired);
+    }
+}
+
 if (typeof window !== "undefined") {
+    // The published page loads this script in its head. Reconcile as soon
+    // as data.js executes, before proc.js reads the saved location.
+    const onGridDataLoad = (event: Event) => {
+        if (
+            event.target instanceof HTMLScriptElement &&
+            new URL(event.target.src, document.baseURI).pathname.endsWith(
+                "/data.js",
+            )
+        ) {
+            document.removeEventListener("load", onGridDataLoad, true);
+            if (typeof rawData !== "undefined") {
+                reconcileGalleryLocation(rawData.axes);
+            }
+        }
+    };
+    document.addEventListener("load", onGridDataLoad, true);
     window.RunningGridSimilarityMath = RunningGridSimilarityMath;
     window.RunningGridSimilarityPage = RunningGridSimilarityPage;
     // The core viewer also captures arrow keys on window. Handle review navigation

@@ -42,9 +42,13 @@ Under **View**, uncheck a value to hide every image that uses it on that axis. T
 
 ![View controls for choosing visible columns and rows and adjusting image size](docs/images/focus-comparison.webp)
 
-To hide one image, hover over it or open it full size and press **X**. Use the arrow keys to move the highlight between visible images, including after closing a full-size image. **Esc** clears the grid selection. Hiding or restoring selects the next visible image in reading order, or the previous one at the end. Turn on **Show only hidden images** to review your marks within the selected rows and columns. Press **X** again to restore an image. Your browser saves each mark locally for that gallery. Sharing the URL keeps those marks private to your browser.
+To hide one image, hover over it or open it full size and press **X**. Use the arrow keys to move the highlight between visible images, including after closing a full-size image. **Esc** clears the grid selection. Pressing **X** over a hovered image keeps the viewport in place and clears the highlight. The next arrow key moves from that cell to the nearest visible image in the chosen direction. When reviewing by keyboard or in the full-size viewer, **X** advances to the next visible image in reading order, or the previous one at the end. Turn on **Show only hidden images** to review your marks within the selected rows and columns. Press **X** again to restore an image. Your browser saves each mark locally for that gallery. Sharing the URL keeps those marks private to your browser.
 
 ## Clear out old results
+
+To permanently remove the rows and columns you have hidden, choose **Copy changeset** in the gallery’s **View** panel. The JSON identifies this gallery and the axis values you unchecked. It also includes any axis value where you marked every active image combination with **X**, even across tabs and grouped axes. A few X marks in a partially reviewed row stay local.
+
+In **Grid Tweaks**, select the same gallery, choose **Import changes…**, paste the JSON, and select **Preview changes**. The preview lists the axis values to remove, how many saved images will be deleted, and how many grid cells will remain. Overlapping rows and columns count once. Choose **Apply Changes** to delete those results and update the gallery, or **Cancel** to keep them. Reload the gallery after applying.
 
 Finished comparing a model? In **Grid Tweaks**, select its column under **Column order** and choose **Remove selected**. This permanently removes that column and its generated images from the gallery. Your model files and other galleries stay untouched.
 

@@ -207,6 +207,145 @@ test("persists the collapsed view panel", async ({ page }) => {
     await page.locator(".running-similarity-summary").click();
 });
 
+test("renders a republished gallery opened with deleted selections and hide entries", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const axes = await page.evaluate(() => rawData.axes);
+    // Simulate returning to a saved URL after its active column and two hidden values were deleted.
+    const [column, row] = axes;
+    const hiddenColumn = column.values[0].key;
+    const selectedRow = row.values[1].key;
+    const saved = [
+        `#auto-loc,true,false,false,true,false,${row.id},${column.id},none,none,deleted-column,${selectedRow}`,
+        `hide=${row.id},deleted-row`,
+        `hide=${column.id},${hiddenColumn}`,
+        `hide=${column.id},deleted-column`,
+    ].join("&");
+    await page.evaluate(() => localStorage.clear());
+    await page.goto("about:blank");
+    await page.goto(`http://running-grid.test/index.html${saved}`);
+    await expect(page.locator(".table_img:visible")).toHaveCount(
+        (column.values.length - 1) * row.values.length,
+    );
+    expect(
+        await page.evaluate(() => [
+            getCurrentSelectedAxis("x"),
+            getCurrentSelectedAxis("y"),
+        ]),
+    ).toEqual([row.id, column.id]);
+    const current = new URL(page.url()).hash;
+    expect(current).toContain(`,${column.values[1].key},${selectedRow}`);
+    expect(current).toContain(`&hide=${column.id},${hiddenColumn}`);
+    expect(current).not.toContain("deleted-");
+    await page.reload();
+    await expect(page.locator(".table_img:visible")).toHaveCount(
+        (column.values.length - 1) * row.values.length,
+    );
+});
+
+test("exports unchecked values and complete X-marked slices with a clipboard fallback", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+            value: {
+                writeText: () => Promise.reject(new Error("Clipboard denied")),
+            },
+        });
+    });
+    await openViewer(page);
+    const copy = page.getByRole("button", { name: "Copy changeset" });
+    await expect(copy).toBeDisabled();
+    const { galleryId, axesFingerprint, column, row } = await page.evaluate(
+        () => ({
+            galleryId: runningGridSimilarityData.galleryId,
+            axesFingerprint: runningGridSimilarityData.axesFingerprint,
+            column: rawData.axes[0],
+            row: rawData.axes.find(
+                (axis) => axis.id === getCurrentSelectedAxis("y"),
+            )!,
+        }),
+    );
+    expect(galleryId).toBeTruthy();
+    expect(axesFingerprint).toBeTruthy();
+    const columnImages = page.locator(
+        `.table_img[data-img_path^="${column.values[0].key}/"]`,
+    );
+    const mark = async (image: ReturnType<Page["locator"]>) => {
+        await image.hover();
+        await page.keyboard.press("x");
+        await expect(image).toBeHidden();
+    };
+    const images = await columnImages.all();
+    expect(images).toHaveLength(row.values.length);
+    for (const image of images.slice(0, -1)) {
+        await mark(image);
+    }
+    await expect(copy).toBeDisabled();
+
+    const rowChecks = page
+        .getByRole("region", { name: row.title, exact: true })
+        .getByRole("checkbox");
+    const rowCheck = rowChecks.last();
+    const columnCheck = page.locator(
+        `.running-similarity-visible[value="${column.values[1].key}"]`,
+    );
+    const rowKey = await rowCheck.inputValue();
+    const output = page.getByRole("textbox", { name: "Changeset JSON" });
+    await rowCheck.uncheck();
+    await copy.click();
+    expect(JSON.parse(await output.inputValue())).toEqual({
+        format: "gridtweaks-changeset",
+        version: 1,
+        galleryId,
+        remove: [{ axis: row.id, values: [rowKey] }],
+    });
+    await rowCheck.check();
+    await expect(output).toBeHidden();
+    await expect(copy).toBeDisabled();
+    await mark(columnImages.last());
+    await expect(copy).toBeEnabled();
+
+    const markedRow = await rowChecks.first().inputValue();
+    for (const value of column.values.slice(1)) {
+        await mark(
+            page.locator(
+                `.table_img[data-img_path="${value.key}/${markedRow}"]`,
+            ),
+        );
+    }
+    await rowCheck.uncheck();
+    await columnCheck.uncheck();
+    await page.reload();
+    await copy.click();
+
+    await expect(output).toBeFocused();
+    expect(
+        await output.evaluate((field: HTMLTextAreaElement) =>
+            field.value.slice(field.selectionStart, field.selectionEnd),
+        ),
+    ).toBe(await output.inputValue());
+    expect(JSON.parse(await output.inputValue())).toEqual({
+        format: "gridtweaks-changeset",
+        version: 1,
+        galleryId,
+        axesFingerprint,
+        remove: [
+            {
+                axis: column.id,
+                values: [column.values[1].key],
+                markedValues: [column.values[0].key],
+            },
+            { axis: row.id, values: [rowKey], markedValues: [markedRow] },
+        ],
+    });
+    await rowCheck.check();
+    await expect(output).toBeHidden();
+    await columnCheck.check();
+    await expect(copy).toBeEnabled();
+});
+
 test("persists row visibility across reloads and axis swaps, including all rows hidden", async ({
     page,
 }) => {
@@ -653,7 +792,9 @@ test("reviews individual images by hover and arrow keys within the selected axes
     await image(1).hover();
     await page.keyboard.press("x");
     await expect(image(1)).toBeHidden();
-    await expect(image(2)).toBeFocused();
+    await expect(page.locator(".running-grid-image-active")).toHaveCount(0);
+    await page.keyboard.press("ArrowUp");
+    await expect(page.locator(".running-grid-image-active")).toHaveCount(0);
     await page.keyboard.press("ArrowLeft");
     await expect(image(0)).toBeFocused();
     await page.keyboard.press("ArrowRight");
@@ -687,6 +828,36 @@ test("reviews individual images by hover and arrow keys within the selected axes
     await hiddenOnly.uncheck();
     await expect(image(2)).toBeVisible();
     await expect(image(1)).toBeHidden();
+});
+
+test("hiding a hovered image at the viewport edge waits for an arrow before scrolling", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openViewer(page);
+    await page.getByRole("spinbutton", { name: "Images per row" }).fill("3");
+    const images = page.locator(".table_img");
+    const active = page.locator(".running-grid-image-active");
+    await images.first().focus();
+    await images.nth(2).hover();
+    const scroll = () => page.evaluate(() => [window.scrollX, window.scrollY]);
+    const before = await scroll();
+    await page.keyboard.press("x");
+    await expect(images.nth(2)).toBeHidden();
+    await expect(active).toHaveCount(0);
+    expect(await scroll()).toEqual(before);
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("ArrowRight");
+    await expect(images.nth(3)).toBeFocused();
+    await expect(images.nth(3)).toHaveClass(/running-grid-image-active/);
+    await expect
+        .poll(async () => (await scroll())[0])
+        .toBeGreaterThan(before[0]);
+    await images.nth(6).hover();
+    await page.keyboard.press("x");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ArrowDown");
+    await expect(active).toHaveCount(0);
 });
 
 test("image marks follow coordinates across tabs and swapped axes, and ignore typing", async ({

@@ -10,11 +10,13 @@
     ArrowDown: [1, 0]
   };
   var ImageReview = class {
-    constructor(table, onlyHidden, message, modal) {
+    constructor(table, onlyHidden, message, modal, onMarksChanged) {
       this.table = table;
       this.onlyHidden = onlyHidden;
       this.message = message;
       this.modal = modal;
+      this.onMarksChanged = onMarksChanged;
+      table.tabIndex = -1;
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const key = localStorage.key(i);
@@ -42,6 +44,7 @@
           return;
         }
         this.render();
+        this.onMarksChanged();
       });
       table.addEventListener("pointermove", (event) => {
         this.hovered = event.target instanceof HTMLElement && event.target.matches(availableSelector) ? event.target : null;
@@ -63,14 +66,22 @@
     onlyHidden;
     message;
     modal;
+    onMarksChanged;
     marks = /* @__PURE__ */ new Set();
     // A key per marked cell lets two tabs edit different images independently.
     prefix = `running-grid-hidden-v1:${new URL(".", location.href).pathname}:`;
     active = null;
     tabStop = null;
     hovered = null;
+    hoverMarkOrigin = null;
     temporary = false;
+    markedPaths() {
+      return this.marks;
+    }
     select(image) {
+      if (image) {
+        this.hoverMarkOrigin = null;
+      }
       this.active?.classList.remove("running-grid-image-active");
       if (this.tabStop) {
         this.tabStop.tabIndex = -1;
@@ -107,6 +118,9 @@
         }
       }
       this.select(active);
+      if (this.hoverMarkOrigin && (!this.table.contains(this.hoverMarkOrigin) || this.hoverMarkOrigin.matches(availableSelector))) {
+        this.hoverMarkOrigin = null;
+      }
       this.table.classList.toggle(
         "running-grid-hidden-only",
         this.onlyHidden.checked
@@ -135,12 +149,14 @@
       }
       return null;
     }
-    toggleMark(image) {
+    nextInReadingOrder(image) {
       const available = [
         ...this.table.querySelectorAll(availableSelector)
       ];
       const index = available.indexOf(image);
-      const next = available[index + 1] ?? available[index - 1] ?? null;
+      return available[index + 1] ?? available[index - 1] ?? null;
+    }
+    toggleMark(image) {
       const path = image.dataset.img_path;
       const restore = this.marks.delete(path);
       if (!restore) {
@@ -156,7 +172,7 @@
         this.temporary = true;
       }
       this.render();
-      return next;
+      this.onMarksChanged();
     }
     handleKey(event) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented) {
@@ -171,8 +187,9 @@
       ))) {
         return;
       }
-      if (event.key === "Escape" && !popup && this.active) {
+      if (event.key === "Escape" && !popup && (this.active || this.hoverMarkOrigin)) {
         this.select(null);
+        this.hoverMarkOrigin = null;
         this.hovered = null;
         if (document.activeElement instanceof HTMLElement && this.table.contains(document.activeElement)) {
           document.activeElement.blur();
@@ -186,8 +203,8 @@
       if (!mark && !direction) {
         return;
       }
-      const image = popup ? popoverLastImg : mark ? this.hovered ?? this.active : this.active ?? this.hovered;
-      if (!(image instanceof HTMLElement) || !this.table.contains(image) || !image.matches(availableSelector)) {
+      const image = popup ? popoverLastImg : mark ? this.hovered ?? this.active : this.active ?? this.hoverMarkOrigin ?? this.hovered;
+      if (!(image instanceof HTMLElement) || !this.table.contains(image) || !(direction && image === this.hoverMarkOrigin) && !image.matches(availableSelector)) {
         return;
       }
       event.preventDefault();
@@ -195,7 +212,18 @@
       if (mark && event.repeat) {
         return;
       }
-      const next = direction ? this.neighbor(image, direction) : this.toggleMark(image);
+      if (mark && !popup && image === this.hovered) {
+        this.hovered = null;
+        this.select(null);
+        this.hoverMarkOrigin = image;
+        this.table.focus({ preventScroll: true });
+        this.toggleMark(image);
+        return;
+      }
+      const next = direction ? this.neighbor(image, direction) : this.nextInReadingOrder(image);
+      if (mark) {
+        this.toggleMark(image);
+      }
       if (direction && !next) {
         return;
       }
@@ -400,6 +428,7 @@
       this.panel.className = "running-similarity";
       this.panel.open = true;
       this.panel.setAttribute("aria-label", "Grid view");
+      const changesetHint = data.axesFingerprint ? "Export unchecked axis values and rows or columns with every image X-marked across the full grid." : "Export unchecked axis values. Refresh the gallery page from Grid Tweaks to include complete X-marked rows and columns.";
       this.panel.innerHTML = `
             <summary class="running-similarity-summary">View <span class="running-similarity-count"></span></summary>
             <div class="running-similarity-content">
@@ -433,6 +462,14 @@
                     <thead><tr><th scope="col" aria-label="Reorder"></th><th scope="col">Show</th><th scope="col" class="running-similarity-comparison-axis"></th><th scope="col">Compared with</th><th scope="col" title="Average LPIPS across matching images from these two columns. Lower means more alike.">Difference ↓</th></tr></thead>
                     <tbody></tbody></table></div>
             <div class="running-similarity-axis-filters"></div>
+            <div class="running-similarity-export" hidden>
+                <div class="running-similarity-export-controls">
+                    <button type="button" class="running-similarity-copy-changeset" disabled>Copy changeset</button>
+                    <span class="running-similarity-hint">${changesetHint}</span>
+                </div>
+                <p class="running-similarity-export-status running-similarity-hint" role="status"></p>
+                <textarea class="running-similarity-changeset" aria-label="Changeset JSON" rows="6" readonly hidden spellcheck="false"></textarea>
+            </div>
             <p class="running-similarity-status" role="status" hidden></p>
             </div>`;
       this.table.closest(".image_table_box")?.before(this.panel);
@@ -512,6 +549,9 @@
       );
       resetVisibility.textContent = `Show all ${axis.title} values`;
       resetVisibility.addEventListener("click", () => showAllValues(axis));
+      this.control(
+        ".running-similarity-copy-changeset"
+      ).addEventListener("click", () => void this.copyChangeset());
       for (const otherAxis of rawData.axes.slice(1)) {
         this.addAxisFilter(otherAxis);
       }
@@ -549,7 +589,8 @@
         table,
         this.control(".running-similarity-only-hidden"),
         this.control(".running-similarity-review-status"),
-        this.imageModal
+        this.imageModal,
+        () => this.renderChangeset()
       );
       this.review.onlyHidden.addEventListener(
         "change",
@@ -595,6 +636,7 @@
     identityImage;
     imageNameExpanded = false;
     columnDrag = null;
+    changesetText = "";
     control(selector) {
       const element = this.panel.querySelector(selector);
       if (!element) {
@@ -991,6 +1033,7 @@
       return result;
     }
     render() {
+      this.renderChangeset();
       this.review.render();
       this.cancelColumnDrag();
       this.applyImageSizing();
@@ -1095,6 +1138,127 @@
       this.renderBadges(references);
       this.savePreferences();
     }
+    renderChangeset() {
+      const galleryId = this.data.galleryId || window.location.pathname.match(
+        /\/Grids\/RunningGrid\/[\da-f]{64}\/([\da-f]{32})(?:\/index\.html|\/)?$/i
+      )?.[1];
+      if (!galleryId) {
+        return;
+      }
+      const axesFingerprint = this.data.axesFingerprint;
+      const coverage = axesFingerprint ? this.getMarkedCoverage() : [];
+      const remove = rawData.axes.map((axis, index) => {
+        const values = [];
+        const markedValues = [];
+        for (const { key } of axis === this.axis ? this.original : axis.values) {
+          if (!canShowVal(axis.id, key)) {
+            values.push(key);
+          } else if (coverage[index]?.has(key)) {
+            markedValues.push(key);
+          }
+        }
+        return {
+          axis: axis.id,
+          values,
+          ...markedValues.length ? { markedValues } : {}
+        };
+      }).filter(
+        ({ values, markedValues }) => values.length || markedValues?.length
+      );
+      const json = remove.length ? JSON.stringify(
+        {
+          format: "gridtweaks-changeset",
+          version: 1,
+          galleryId,
+          ...remove.some(({ markedValues }) => markedValues) ? { axesFingerprint } : {},
+          remove
+        },
+        null,
+        2
+      ) : "";
+      this.control(".running-similarity-export").hidden = false;
+      if (json === this.changesetText) {
+        return;
+      }
+      this.changesetText = json;
+      this.control(
+        ".running-similarity-copy-changeset"
+      ).disabled = !json;
+      this.control(".running-similarity-export-status").textContent = "";
+      const output = this.control(
+        ".running-similarity-changeset"
+      );
+      output.hidden = true;
+      output.value = "";
+    }
+    getMarkedCoverage() {
+      const markedPaths = this.review.markedPaths();
+      if (!markedPaths.size) {
+        return [];
+      }
+      const activeKeys = rawData.axes.map((axis) => {
+        const skipped = new Set(this.data.skippedValues?.[axis.id]);
+        return new Set(
+          axis.values.map(({ key }) => key).filter((key) => !skipped.has(key))
+        );
+      });
+      const combinations = activeKeys.reduce(
+        (count, keys) => count * keys.size,
+        1
+      );
+      if (!combinations || !Number.isSafeInteger(combinations)) {
+        return [];
+      }
+      const byAxis = activeKeys.map(() => /* @__PURE__ */ new Map());
+      for (const path of markedPaths) {
+        const keys = path.split("/");
+        if (keys.length !== activeKeys.length || !keys.every((key, index) => activeKeys[index].has(key))) {
+          continue;
+        }
+        for (const [index, key] of keys.entries()) {
+          const counts = byAxis[index];
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+      return byAxis.map((counts, index) => {
+        const required = combinations / activeKeys[index].size;
+        const fullyMarked = /* @__PURE__ */ new Set();
+        for (const [key, count] of counts) {
+          if (count === required) {
+            fullyMarked.add(key);
+          }
+        }
+        return fullyMarked;
+      });
+    }
+    async copyChangeset() {
+      const json = this.changesetText;
+      if (!json) {
+        return;
+      }
+      const status = this.control(".running-similarity-export-status");
+      const output = this.control(
+        ".running-similarity-changeset"
+      );
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(json);
+          if (json === this.changesetText) {
+            output.hidden = true;
+            status.textContent = "Changeset copied.";
+          }
+          return;
+        } catch {
+        }
+      }
+      if (json === this.changesetText) {
+        output.value = json;
+        output.hidden = false;
+        output.focus();
+        output.select();
+        status.textContent = "Copy the selected changeset JSON.";
+      }
+    }
     addAxisFilter(axis) {
       const section = document.createElement("section");
       section.className = "running-similarity-axis-filter";
@@ -1168,7 +1332,53 @@
       }
     }
   };
+  function reconcileGalleryLocation(axes) {
+    const original = window.location.hash;
+    if (!original.startsWith("#auto-loc,")) {
+      return;
+    }
+    const [layout, ...options] = original.split("&");
+    const valid = new Set(
+      axes.flatMap(
+        (axis) => axis.values.map((value) => `${axis.id},${value.key}`)
+      )
+    );
+    const retained = options.filter(
+      (option) => !option.startsWith("hide=") || valid.has(option.slice(5))
+    );
+    const fields = layout.split(",");
+    const selectedStart = 10;
+    if (fields.length === selectedStart + axes.length) {
+      const hidden = new Set(retained);
+      for (const [index, axis] of axes.entries()) {
+        const position = selectedStart + index;
+        if (!valid.has(`${axis.id},${fields[position]}`)) {
+          const fallback = axis.values.find(
+            (value) => !hidden.has(`hide=${axis.id},${value.key}`)
+          ) ?? axis.values[0];
+          if (fallback) {
+            fields[position] = fallback.key;
+          }
+        }
+      }
+    }
+    const repaired = [fields.join(","), ...retained].join("&");
+    if (repaired !== original) {
+      history.replaceState(history.state, "", repaired);
+    }
+  }
   if (typeof window !== "undefined") {
+    const onGridDataLoad = (event) => {
+      if (event.target instanceof HTMLScriptElement && new URL(event.target.src, document.baseURI).pathname.endsWith(
+        "/data.js"
+      )) {
+        document.removeEventListener("load", onGridDataLoad, true);
+        if (typeof rawData !== "undefined") {
+          reconcileGalleryLocation(rawData.axes);
+        }
+      }
+    };
+    document.addEventListener("load", onGridDataLoad, true);
     window.RunningGridSimilarityMath = RunningGridSimilarityMath;
     window.RunningGridSimilarityPage = RunningGridSimilarityPage;
     window.addEventListener(
