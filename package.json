@@ -25,6 +25,8 @@
         "jest": "^30.3.0",
         "jest-environment-jsdom": "^30.3.0",
         "ts-jest": "^29.4.9",
-        "typescript": "^6.0.2"
+        "typescript": "^6.0.2",
+        "jsdom": "26.1.0",
+        "rrweb-cssom": "0.8.0"
     }
 }

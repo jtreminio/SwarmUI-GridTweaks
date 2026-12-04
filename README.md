@@ -44,6 +44,20 @@ Under **View**, uncheck a value to hide every image that uses it on that axis. T
 
 To hide one image, hover over it or open it full size and press **X**. Use the arrow keys to move the highlight between visible images, including after closing a full-size image. **Esc** clears the grid selection. Pressing **X** over a hovered image keeps the viewport in place and clears the highlight. The next arrow key moves from that cell to the nearest visible image in the chosen direction. When reviewing by keyboard or in the full-size viewer, **X** advances to the next visible image in reading order, or the previous one at the end. Turn on **Show only hidden images** to review your marks within the selected rows and columns. Press **X** again to restore an image. Your browser saves each mark locally for that gallery. Sharing the URL keeps those marks private to your browser.
 
+Open an image and use the mouse wheel or pinch to zoom. Drag to pan. Press **C** to mark the first image, move to another with the arrow keys, and press **C** again to open SwarmUI’s side-by-side comparison. You can also press **C** over two thumbnails. Pressing **C** twice on the same image cancels the mark. **Esc** closes the comparison.
+
+Use the buttons at the bottom of the comparison or their keyboard shortcuts.
+
+| Action | Keys |
+| --- | --- |
+| Side by side | `1` or `!` |
+| Horizontal slide | `2` or `@` |
+| Vertical slide | `3` or `#` |
+| Transparency overlay | `4` or `$` |
+| Single view | `5` or `%` |
+| Swap the two images | `6` or `^` |
+| Toggle metadata | `7` or `&` |
+
 ## Clear out old results
 
 To permanently remove the rows and columns you have hidden, choose **Copy changeset** in the gallery’s **View** panel. The JSON identifies this gallery and the axis values you unchecked. It also includes any axis value where you marked every active image combination with **X**, even across tabs and grouped axes. A few X marks in a partially reviewed row stay local.

@@ -1,3 +1,4 @@
+import { GalleryViewers } from "./gallery-viewers";
 import { ImageReview } from "./image-review";
 
 export interface SimilarityRow {
@@ -316,7 +317,7 @@ export class RunningGridSimilarityPage {
             </div>
             <div class="running-similarity-image-review">
                 <label><input type="checkbox" class="running-similarity-only-hidden"> Show only hidden images</label>
-                <span class="running-similarity-hint">Hover an image and press X to hide or restore it. Arrow keys move the selection. Esc clears it.</span>
+                <span class="running-similarity-hint">Hover an image and press X to hide or restore it. Arrow keys move the selection. Esc clears it. Press C on two images to compare.</span>
                 <span class="running-similarity-review-status" role="status"></span>
             </div>
             <p class="running-similarity-order-note" role="status"></p>
@@ -453,12 +454,13 @@ export class RunningGridSimilarityPage {
         this.scoreBody.addEventListener("keydown", (event) =>
             this.columnDragKey(event),
         );
-        this.imageModal = document.getElementById("image_info_modal");
+        const viewers = new GalleryViewers(table);
+        this.imageModal = viewers.full.modal;
         this.review = new ImageReview(
             table,
             this.control(".running-similarity-only-hidden"),
             this.control(".running-similarity-review-status"),
-            this.imageModal,
+            viewers,
             () => this.renderChangeset(),
         );
         this.review.onlyHidden.addEventListener("change", () =>
@@ -472,7 +474,9 @@ export class RunningGridSimilarityPage {
             this.imageObserver = new MutationObserver(() =>
                 this.renderImageIdentity(),
             );
-            this.imageObserver.observe(this.imageModal, { childList: true });
+            this.imageObserver.observe(viewers.full.content, {
+                childList: true,
+            });
             this.renderImageIdentity();
         }
         this.sort();
@@ -747,10 +751,9 @@ export class RunningGridSimilarityPage {
         if (!this.imageModal) {
             return;
         }
-        const image =
-            this.imageModal?.querySelector<HTMLImageElement>(
-                ".popup_modal_img",
-            );
+        const image = this.imageModal?.querySelector<HTMLImageElement>(
+            ".imageview_popup_modal_img",
+        );
         if (!image || image === this.identityImage) {
             return;
         }
@@ -781,7 +784,8 @@ export class RunningGridSimilarityPage {
                       )
                 : `${this.axis.title}: ${fullName}`;
         const badge = document.createElement("div");
-        badge.className = "running-grid-image-identity";
+        badge.className =
+            "running-grid-image-identity image_fullview_extra_buttons";
         badge.setAttribute("aria-live", "polite");
         badge.setAttribute("aria-atomic", "true");
         const name = document.createElement("button");
@@ -820,7 +824,7 @@ export class RunningGridSimilarityPage {
         if (coordinates.textContent) {
             badge.appendChild(coordinates);
         }
-        this.imageModal.appendChild(badge);
+        image.closest(".imageview_modal_inner_div")?.append(badge);
     }
 
     restorePreferences(usable: boolean) {

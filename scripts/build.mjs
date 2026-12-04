@@ -2,14 +2,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
+import { swarmViewerPrelude } from "./swarm-viewers.mjs";
+
 const projectRoot = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "..",
 );
 
-await build({
+const options = {
     absWorkingDir: projectRoot,
-    entryPoints: ["frontend/running-grid.ts", "frontend/similarity-page.ts"],
     outdir: "Assets",
     bundle: true,
     format: "iife",
@@ -18,4 +19,12 @@ await build({
     sourcemap: true,
     charset: "utf8",
     legalComments: "none",
-});
+};
+await Promise.all([
+    build({ ...options, entryPoints: ["frontend/running-grid.ts"] }),
+    build({
+        ...options,
+        entryPoints: ["frontend/similarity-page.ts"],
+        banner: { js: await swarmViewerPrelude() },
+    }),
+]);

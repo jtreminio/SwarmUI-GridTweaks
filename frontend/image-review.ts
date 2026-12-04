@@ -1,3 +1,5 @@
+import type { GalleryViewers } from "./gallery-viewers";
+
 const imageSelector = ".table_img[data-img_path]";
 const availableSelector = `td:not(.running-grid-image-hidden) > ${imageSelector}`;
 const directions: Record<string, [number, number]> = {
@@ -22,7 +24,7 @@ export class ImageReview {
         private readonly table: HTMLTableElement,
         readonly onlyHidden: HTMLInputElement,
         private readonly message: HTMLElement,
-        private readonly modal: HTMLElement | null,
+        private readonly viewers: GalleryViewers,
         private readonly onMarksChanged: () => void,
     ) {
         table.tabIndex = -1;
@@ -124,6 +126,7 @@ export class ImageReview {
                 count++;
             }
         }
+        this.viewers.refreshMark();
         this.select(active);
         if (
             this.hoverMarkOrigin &&
@@ -201,13 +204,22 @@ export class ImageReview {
             event.altKey ||
             event.ctrlKey ||
             event.metaKey ||
-            event.shiftKey ||
             event.isComposing ||
             event.defaultPrevented
         ) {
             return;
         }
-        const popup = this.modal?.classList.contains("show") ?? false;
+        if (this.viewers.compare.isOpen()) {
+            this.viewers.handleCompareKey(event);
+            return;
+        }
+        if (event.shiftKey && event.key !== "C") {
+            return;
+        }
+        const legacyModal = document.getElementById("image_info_modal");
+        const full = this.viewers.full;
+        const popup =
+            full.isOpen() || !!legacyModal?.classList.contains("show");
         const target = event.target;
         if (
             target instanceof HTMLElement &&
@@ -222,6 +234,15 @@ export class ImageReview {
                     )))
         ) {
             return;
+        }
+        if (event.key === "Escape") {
+            if (full.isOpen()) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                full.close();
+                return;
+            }
+            if (!popup) this.viewers.clearMark();
         }
         if (
             event.key === "Escape" &&
@@ -242,15 +263,16 @@ export class ImageReview {
             return;
         }
         const mark = event.key.toLowerCase() === "x";
+        const compare = event.key.toLowerCase() === "c";
         const direction = Object.hasOwn(directions, event.key)
             ? directions[event.key]
             : undefined;
-        if (!mark && !direction) {
+        if (!mark && !compare && !direction) {
             return;
         }
         const image = popup
             ? popoverLastImg
-            : mark
+            : mark || compare
               ? (this.hovered ?? this.active)
               : (this.active ?? this.hoverMarkOrigin ?? this.hovered);
         if (
@@ -263,7 +285,11 @@ export class ImageReview {
         }
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (mark && event.repeat) {
+        if ((mark || compare) && event.repeat) {
+            return;
+        }
+        if (compare) {
+            this.viewers.choose(image);
             return;
         }
         if (mark && !popup && image === this.hovered) {
@@ -285,8 +311,12 @@ export class ImageReview {
         }
         this.hovered = null;
         this.select(next);
-        if (popup && this.modal) {
-            bootstrap.Modal.getInstance(this.modal)?.hide();
+        if (full.isOpen() && next instanceof HTMLImageElement) {
+            this.viewers.open(next);
+        } else if (popup) {
+            if (full.isOpen()) full.close();
+            else if (legacyModal)
+                bootstrap.Modal.getInstance(legacyModal)?.hide();
             next?.click();
         } else if (next) {
             next.focus({ preventScroll: true });

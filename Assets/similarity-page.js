@@ -1,5 +1,1549 @@
+/*! SwarmUI viewer code and styles
+The MIT License (MIT)
+
+Copyright (c) 2024-2025 Alex "mcmonkey" Goodwin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+(() => { function getRequiredElementById(id) {
+    let elem = document.getElementById(id);
+    if (!elem) {
+        throw new Error(`Required element '${id}' not found.`);
+    }
+    return elem;
+}
+function findParentOfClass(elem, className) {
+    while (elem != null) {
+        if (elem.classList && elem.classList.contains(className)) {
+            return elem;
+        }
+        elem = elem.parentElement;
+    }
+    return null;
+}
+function createDiv(id, classes, html = null) {
+    let div = document.createElement('div');
+    if (id) {
+        div.id = id;
+    }
+    if (classes) {
+        div.className = classes;
+    }
+    if (html) {
+        div.innerHTML = html;
+    }
+    return div;
+}
+function escapeHtml(text) {
+    if (text == null) {
+        return '';
+    }
+    return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;').replaceAll('\n', '\n<br>');
+}
+function escapeHtmlNoBr(text) {
+    if (text == null) {
+        return '';
+    }
+    return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
+}
+function escapeHtmlForUrl(text) {
+    if (text == null) {
+        return '';
+    }
+    return text.replaceAll('&', '%26').replaceAll('<', '%3C').replaceAll('>', '%3E').replaceAll('"', '%22').replaceAll("'", '%27').replaceAll('\n', '%0A').replaceAll('\r', '%0D').replaceAll('\t', '%09');
+}
+function isVideoExt(filename) {
+    if (filename.startsWith('data:')) {
+        let semicolonIndex = filename.indexOf(';');
+        let colonIndex = filename.indexOf(':');
+        if (semicolonIndex >= 0 && colonIndex >= 0) {
+            let mimeType = filename.substring(colonIndex + 1, semicolonIndex);
+            if (mimeType == 'video/webp') {
+                return false;
+            }
+            if (mimeType.startsWith('video/')) {
+                return mimeType;
+            }
+        }
+        return false;
+    }
+    let ext = filename.split('.').pop();
+    if (['mp4', 'mpeg', 'mov', 'webm'].includes(ext)) {
+        return `video/${ext}`;
+    }
+    return false;
+}
+function isAudioExt(filename) {
+    if (filename.startsWith('data:')) {
+        let semicolonIndex = filename.indexOf(';');
+        let colonIndex = filename.indexOf(':');
+        if (semicolonIndex >= 0 && colonIndex >= 0) {
+            let mimeType = filename.substring(colonIndex + 1, semicolonIndex);
+            if (mimeType.startsWith('audio/')) {
+                return mimeType;
+            }
+            return false;
+        }
+    }
+    let ext = filename.split('.').pop();
+    if (['mp3', 'wav', 'aac', 'ogg', 'flac'].includes(ext)) {
+        return `audio/${ext}`;
+    }
+    return false;
+}
+function updateRangeStyle(e) {
+    const el = e.srcElement ? e.srcElement : e;
+    el.parentElement.style.setProperty("--range-value", `${(el.value-el.min)/(el.max-el.min)*100}%`);
+}
+class ImageFullViewHelper {
+    constructor() {
+        this.zoomRate = 1.1;
+        this.modal = getRequiredElementById('image_fullview_modal');
+        this.content = getRequiredElementById('image_fullview_modal_content');
+        this.modalJq = $('#image_fullview_modal');
+        this.noClose = false;
+        document.addEventListener('click', (e) => {
+            if (e.target.tagName == 'BODY') {
+                return; // it's impossible on the genpage to actually click body, so this indicates a bugged click, so ignore it
+            }
+            if (!this.noClose && this.modal.style.display == 'block' && !findParentOfClass(e.target, 'imageview_popup_modal_undertext') && !findParentOfClass(e.target, 'video-controls') && !findParentOfClass(e.target, 'audio-controls') && !findParentOfClass(e.target, 'audio-waveform-wrap') && !findParentOfClass(e.target, 'image_fullview_extra_buttons')) {
+                this.close();
+                e.preventDefault();
+                e.stopPropagation();
+                return false;
+            }
+            this.noClose = false;
+        }, true);
+        this.modalJq.on('hidden.bs.modal', () => {
+            this.close();
+        });
+        this.lastMouseX = 0;
+        this.lastMouseY = 0;
+        this.isDragging = false;
+        this.didDrag = false;
+        this.isPinching = false;
+        this.lastPinchDist = 0;
+        this.lastPinchMidX = 0;
+        this.lastPinchMidY = 0;
+        this.content.addEventListener('wheel', this.onWheel.bind(this));
+        this.content.addEventListener('mousedown', this.onMouseDown.bind(this));
+        this.content.addEventListener('touchstart', this.onTouchStart.bind(this), { passive: false });
+        this.content.addEventListener('touchmove', this.onTouchMove.bind(this), { passive: false });
+        this.content.addEventListener('touchend', this.onTouchEnd.bind(this));
+        this.content.addEventListener('touchcancel', this.onTouchEnd.bind(this));
+        document.addEventListener('mouseup', this.onGlobalMouseUp.bind(this));
+        document.addEventListener('mousemove', this.onGlobalMouseMove.bind(this));
+        this.fixButtonDelay = null;
+        this.lastClosed = 0;
+        this.showMetadata = true;
+        this.didPasteState = false;
+    }
+
+    getImgOrContainer() {
+        return getRequiredElementById('imageview_popup_modal_img');
+    }
+
+    getImg() {
+        let container = this.getImgOrContainer();
+        if (container.classList.contains('video-container')) {
+            return container.querySelector('video');
+        }
+        if (container.classList.contains('audio-container')) {
+            return container.querySelector('audio');
+        }
+        return container;
+    }
+
+    getHeightPercent() {
+        return parseFloat((this.getImgOrContainer().style.height || '100%').replaceAll('%', ''));
+    }
+
+    getImgLeft() {
+        return parseFloat((this.getImgOrContainer().style.left || '0').replaceAll('px', ''));
+    }
+
+    getImgTop() {
+        return parseFloat((this.getImgOrContainer().style.top || '0').replaceAll('px', ''));
+    }
+
+    /** True if a pointer event is on the image wrap (not media controls / modifiers). */
+    isImageWrapGesture(e) {
+        return findParentOfClass(e.target, 'imageview_modal_imagewrap') && !findParentOfClass(e.target, 'video-controls') && !findParentOfClass(e.target, 'audio-controls') && !findParentOfClass(e.target, 'audio-waveform-wrap') && !e.ctrlKey && !e.shiftKey;
+    }
+
+    onMouseDown(e) {
+        if (this.modal.style.display != 'block') {
+            return;
+        }
+        if (e.button == 2) { // right-click
+            return;
+        }
+        if (!this.isImageWrapGesture(e)) {
+            return;
+        }
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.isDragging = true;
+        this.getImgOrContainer().style.cursor = 'grabbing';
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    onGlobalMouseUp(e) {
+        if (!this.isDragging) {
+            return;
+        }
+        this.getImgOrContainer().style.cursor = 'grab';
+        this.isDragging = false;
+        this.noClose = this.didDrag;
+        this.didDrag = false;
+    }
+
+    /** Distance between two touch points. */
+    touchDistance(a, b) {
+        let dx = a.clientX - b.clientX;
+        let dy = a.clientY - b.clientY;
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    onTouchStart(e) {
+        if (this.modal.style.display != 'block' || !this.isImageWrapGesture(e)) {
+            return;
+        }
+        if (e.touches.length >= 2) {
+            this.isPinching = true;
+            this.isDragging = false;
+            this.lastPinchDist = this.touchDistance(e.touches[0], e.touches[1]);
+            this.lastPinchMidX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+            this.lastPinchMidY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        else if (e.touches.length == 1 && !this.isPinching) {
+            this.lastMouseX = e.touches[0].clientX;
+            this.lastMouseY = e.touches[0].clientY;
+            this.isDragging = true;
+        }
+    }
+
+    onTouchMove(e) {
+        if (this.isPinching && e.touches.length >= 2) {
+            e.preventDefault();
+            e.stopPropagation();
+            let dist = this.touchDistance(e.touches[0], e.touches[1]);
+            let midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+            let midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+            if (this.lastPinchDist > 0) {
+                this.zoomAround(midX, midY, dist / this.lastPinchDist);
+            }
+            this.moveImg(midX - this.lastPinchMidX, midY - this.lastPinchMidY);
+            this.lastPinchDist = dist;
+            this.lastPinchMidX = midX;
+            this.lastPinchMidY = midY;
+            this.didDrag = true;
+        }
+        else if (this.isDragging && e.touches.length == 1) {
+            let xDiff = e.touches[0].clientX - this.lastMouseX;
+            let yDiff = e.touches[0].clientY - this.lastMouseY;
+            if (!this.didDrag && Math.abs(xDiff) < 2 && Math.abs(yDiff) < 2) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            this.detachImg();
+            this.lastMouseX = e.touches[0].clientX;
+            this.lastMouseY = e.touches[0].clientY;
+            this.moveImg(xDiff, yDiff);
+            this.didDrag = true;
+        }
+    }
+
+    onTouchEnd(e) {
+        if (e.touches.length < 2) {
+            this.isPinching = false;
+            this.lastPinchDist = 0;
+        }
+        if (e.touches.length == 1) {
+            this.lastMouseX = e.touches[0].clientX;
+            this.lastMouseY = e.touches[0].clientY;
+            this.isDragging = true;
+        }
+        else if (e.touches.length == 0) {
+            this.isDragging = false;
+            this.noClose = this.didDrag;
+            this.didDrag = false;
+        }
+    }
+
+    moveImg(xDiff, yDiff) {
+        let img = this.getImgOrContainer();
+        let newLeft = this.getImgLeft() + xDiff;
+        let newTop = this.getImgTop() + yDiff;
+        let overWidth = img.parentElement.offsetWidth / 2;
+        let overHeight = img.parentElement.offsetHeight / 2;
+        newLeft = Math.min(overWidth, Math.max(newLeft, img.parentElement.offsetWidth - img.offsetWidth - overWidth));
+        newTop = Math.min(overHeight, Math.max(newTop, img.parentElement.offsetHeight - img.offsetHeight - overHeight));
+        img.style.left = `${newLeft}px`;
+        img.style.top = `${newTop}px`;
+    }
+
+    onGlobalMouseMove(e) {
+        if (!this.isDragging) {
+            return;
+        }
+        this.detachImg();
+        let xDiff = e.clientX - this.lastMouseX;
+        let yDiff = e.clientY - this.lastMouseY;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.moveImg(xDiff, yDiff);
+        if (Math.abs(xDiff) > 1 || Math.abs(yDiff) > 1) {
+            this.didDrag = true;
+        }
+    }
+
+    detachImg() {
+        let wrap = getRequiredElementById('imageview_modal_imagewrap');
+        if (wrap.style.textAlign == 'center') {
+            let img = this.getImgOrContainer();
+            let width = img.naturalWidth ?? img.videoWidth;
+            let height = img.naturalHeight ?? img.videoHeight;
+            let imgAspectRatio = width / height;
+            let wrapAspectRatio = wrap.offsetWidth / wrap.offsetHeight;
+            let targetWidth = wrap.offsetHeight * imgAspectRatio;
+            if (targetWidth > wrap.offsetWidth) {
+                img.style.top = `${(wrap.offsetHeight - (wrap.offsetWidth / imgAspectRatio)) / 2}px`;
+                img.style.height = `${(wrapAspectRatio / imgAspectRatio) * 100}%`;
+                img.style.left = '0px';
+            }
+            else {
+                img.style.top = '0px';
+                img.style.left = `${(wrap.offsetWidth - targetWidth) / 2}px`;
+                img.style.height = `100%`;
+            }
+            img.style.objectFit = '';
+            img.style.maxWidth = '';
+            img.style.marginLeft = '0';
+            img.style.marginRight = '0';
+            wrap.style.textAlign = 'left';
+        }
+    }
+
+    copyState() {
+        let img = this.getImgOrContainer();
+        if (img.style.objectFit) {
+            return {};
+        }
+        return {
+            left: this.getImgLeft(),
+            top: this.getImgTop(),
+            height: this.getHeightPercent(),
+            showMetadata: this.showMetadata
+        };
+    }
+
+    pasteState(state) {
+        if (!state || !state.left) {
+            return;
+        }
+        let img = this.getImgOrContainer();
+        this.detachImg();
+        img.style.left = `${state.left}px`;
+        img.style.top = `${state.top}px`;
+        img.style.height = `${state.height}%`;
+        this.toggleMetadataVisibility(state.showMetadata);
+        this.didPasteState = true;
+    }
+
+    /** Zoom the full-view image around a client-space point by a multiplicative factor. */
+    zoomAround(clientX, clientY, zoom) {
+        this.detachImg();
+        let img = this.getImg();
+        let container = this.getImgOrContainer();
+        let origHeight = this.getHeightPercent();
+        let width = img.naturalWidth ?? img.videoWidth;
+        let height = img.naturalHeight ?? img.videoHeight;
+        let maxHeight = Math.sqrt(width * height) * 2;
+        let newHeight = Math.max(10, Math.min(origHeight * zoom, maxHeight));
+        if (newHeight > maxHeight / 5) {
+            img.style.imageRendering = 'pixelated';
+        }
+        else {
+            img.style.imageRendering = '';
+        }
+        if (newHeight > 100.1) {
+            this.toggleMetadataVisibility(false);
+        }
+        else if (newHeight < 100.1) {
+            this.toggleMetadataVisibility(true);
+        }
+        container.style.cursor = 'grab';
+        let [imgLeft, imgTop] = [this.getImgLeft(), this.getImgTop()];
+        let [mouseX, mouseY] = [clientX - container.offsetLeft, clientY - container.offsetTop];
+        let [origX, origY] = [mouseX / origHeight - imgLeft, mouseY / origHeight - imgTop];
+        let [newX, newY] = [mouseX / newHeight - imgLeft, mouseY / newHeight - imgTop];
+        this.moveImg((newX - origX) * newHeight, (newY - origY) * newHeight);
+        container.style.height = `${newHeight}%`;
+    }
+
+    onWheel(e) {
+        if (!this.isImageWrapGesture(e)) {
+            return;
+        }
+        this.zoomAround(e.clientX, e.clientY, Math.pow(this.zoomRate, -e.deltaY / 100));
+    }
+
+    toggleMetadataVisibility(showMetadata) {
+        this.showMetadata = showMetadata;
+        let undertext = this.content.querySelector('.imageview_popup_modal_undertext');
+        let imagewrap = this.content.querySelector('.imageview_modal_imagewrap');
+        if (showMetadata) {
+            undertext.classList.remove('minimized-mode');
+            imagewrap.classList.remove('expanded-mode');
+        }
+        else {
+            undertext.classList.add('minimized-mode');
+            imagewrap.classList.add('expanded-mode');
+        }
+    }
+
+    /** Format fixes that need to run after the image content has loaded. */
+    onImgLoad() {
+        if (this.didPasteState) {
+            return;
+        }
+        let img = this.getImg();
+        if (getUserSetting('ui.defaulthidemetadatainfullview')) {
+            let width = img.naturalWidth ?? img.videoWidth;
+            let height = img.naturalHeight ?? img.videoHeight;
+            let aspectRatio = width / height;
+            let screenAspectRatio = window.innerWidth / window.innerHeight;
+            if (aspectRatio <= screenAspectRatio) {
+                this.toggleMetadataVisibility(false);
+            }
+            else {
+                this.toggleMetadataVisibility(true);
+            }
+        }
+        if (img.tagName == 'VIDEO') {
+            this.detachImg();
+            let container = this.getImgOrContainer();
+            let imagewrap = this.content.querySelector('.imageview_modal_imagewrap');
+            let videoAspectRatio = img.videoWidth / img.videoHeight;
+            let wrapAspectRatio = imagewrap.offsetWidth / imagewrap.offsetHeight;
+            let defaultHeight = Math.min(100, (wrapAspectRatio / videoAspectRatio) * 100);
+            container.style.height = `${defaultHeight}%`;
+            container.style.left = `${(imagewrap.offsetWidth - container.offsetWidth) / 2}px`;
+            container.style.top = `${(imagewrap.offsetHeight - imagewrap.offsetHeight * defaultHeight / 100) / 2}px`;
+        }
+    }
+
+    showImage(src, metadata, batchId = null) {
+        this.didPasteState = false;
+        this.currentSrc = src;
+        this.currentMetadata = metadata;
+        this.currentBatchId = batchId;
+        this.updateCounter();
+        let wasAlreadyOpen = this.isOpen();
+        let mediaType = getMediaType(src);
+        let encodedSrc = escapeHtmlForUrl(src);
+        let imgHtml = `<img class="imageview_popup_modal_img" id="imageview_popup_modal_img" style="cursor:grab;max-width:100%;object-fit:contain;" src="${encodedSrc}" onload="imageFullView.onImgLoad()">`;
+        if (mediaType == 'video') {
+            imgHtml = `<div class="video-container imageview_popup_modal_img" id="imageview_popup_modal_img"><video class="imageview_popup_modal_img" style="cursor:grab;max-width:100%;object-fit:contain;" autoplay loop muted onloadeddata="imageFullView.onImgLoad()"><source src="${encodedSrc}" type="${isVideoExt(src)}"></video></div>`;
+        }
+        else if (mediaType == 'audio') {
+            imgHtml = `<div class="audio-container imageview_popup_modal_img" id="imageview_popup_modal_img" style="cursor:grab;max-width:100%;"><audio class="imageview_popup_modal_img" preload="metadata" src="${encodedSrc}" onloadedmetadata="imageFullView.onImgLoad()"></audio></div>`;
+        }
+        this.content.innerHTML = `
+        <div class="modal-dialog" style="display:none">(click outside image to close)</div>
+        <div class="imageview_modal_inner_div">
+            <div class="imageview_modal_imagewrap" id="imageview_modal_imagewrap" style="text-align:center;">
+                ${imgHtml}
+            </div>
+            <div class="imageview_popup_modal_undertext">
+                <div class="image_fullview_extra_buttons"></div>
+                <div class="image_fullview_metadata">${formatMetadata(metadata)}</div>
+            </div>
+        </div>`;
+        let subDiv = this.content.querySelector('.image_fullview_extra_buttons');
+        for (let added of buttonsForImage(getImageFullSrc(src), src, metadata)) {
+            if (added.multi_only || (added.media_types && !added.media_types.includes(mediaType))) {
+                continue;
+            }
+            if (added.href) {
+                if (added.is_download) {
+                    subDiv.appendChild(createDiv(null, 'inline-block', `<a class="text_button basic-button translate" href="${added.href}" title="${added.title}" download>${added.label}</a>`));
+                }
+                else {
+                    subDiv.appendChild(createDiv(null, 'inline-block', `<a class="text_button basic-button translate" href="${added.href}" title="${added.title}">${added.label}</a>`));
+                }
+            }
+            else {
+                quickAppendButton(subDiv, added.label, (e, button) => added.onclick(button), added.className || '', added.title);
+            }
+        }
+        if (getUserSetting('ui.defaulthidemetadatainfullview')) {
+            this.getImgOrContainer().style.height = '100.2%';
+            this.toggleMetadataVisibility(false);
+        }
+        else {
+            this.toggleMetadataVisibility(true);
+        }
+        this.modalJq.modal('show');
+        if (mediaType == 'video') {
+            new VideoControls(this.getImg());
+        }
+        else if (mediaType == 'audio') {
+            new AudioControls(this.getImg());
+        }
+        if (mediaType == 'video' || mediaType == 'audio') {
+            currentImageHelper.doAutoPause();
+        }
+        if (this.fixButtonDelay) {
+            clearTimeout(this.fixButtonDelay);
+        }
+        if (Date.now() - this.lastClosed > 200 && !wasAlreadyOpen) {
+            subDiv.style.pointerEvents = 'none';
+            for (let button of subDiv.getElementsByTagName('button')) {
+                button.disabled = true;
+                button.classList.add('simpler-button-disable');
+            }
+            this.fixButtonDelay = setTimeout(() => {
+                if (subDiv && subDiv.parentElement) {
+                    subDiv.style.pointerEvents = 'auto';
+                    for (let button of subDiv.getElementsByTagName('button')) {
+                        button.disabled = false;
+                    }
+                }
+                this.fixButtonDelay = null;
+            }, 500);
+        }
+    }
+
+    close() {
+        if (this.isOpen()) {
+            this.modalJq.modal('hide');
+            this.lastClosed = Date.now();
+        }
+        this.isDragging = false;
+        this.didDrag = false;
+        this.isPinching = false;
+        this.lastPinchDist = 0;
+        this.content.innerHTML = '';
+    }
+
+    isOpen() {
+        return this.modalJq.is(':visible');
+    }
+
+    updateCounter() {
+        let counterElem = getRequiredElementById('image_fullview_modal_counter');
+        if (!this.currentSrc) {
+            counterElem.textContent = ``;
+            return;
+        }
+        let items = [];
+        let index = -1;
+        if (this.currentBatchId == 'history' && lastHistoryImageDiv && lastHistoryImageDiv.parentElement) {
+            items = [...lastHistoryImageDiv.parentElement.children].filter(div => div.classList.contains('image-block'));
+            index = items.findIndex(div => div == lastHistoryImageDiv);
+        }
+        else {
+            let currentImageBatchDiv = getRequiredElementById('current_image_batch');
+            items = [...currentImageBatchDiv.getElementsByClassName('image-block')].filter(block => !block.classList.contains('image-block-placeholder'));
+            index = items.findIndex(block => block.dataset.src == this.currentSrc);
+        }
+        if (index != -1 && items.length > 0) {
+            counterElem.textContent = `${index + 1}/${items.length} `;
+        }
+        else {
+            counterElem.textContent = `1/${items.length} `;
+        }
+    }
+}
+class ImageCompareHelper {
+    static modeDefinitions = {
+        side: { layout: 'side' },
+        slide_horizontal: { layout: 'slide', axis: 'x' },
+        slide_vertical: { layout: 'slide', axis: 'y' },
+        transparency: { layout: 'transparency' },
+        single: { layout: 'single' }
+    };
+
+    constructor() {
+        this.zoomRate = 1.1;
+        this.modal = getRequiredElementById('image_compare_modal');
+        this.modalJq = $(this.modal);
+        this.stage = getRequiredElementById('image_compare_stage');
+        document.addEventListener('click', (e) => {
+            if (e.target.tagName == 'BODY') {
+                return;
+            }
+            if (!this.noClose && this.isOpen() && !findParentOfClass(e.target, 'imageview_popup_modal_undertext') && !findParentOfClass(e.target, 'image_compare_metadata')) {
+                this.close();
+                e.preventDefault();
+                e.stopPropagation();
+                return false;
+            }
+            this.noClose = false;
+        }, true);
+        this.modalJq.on('hidden.bs.modal', () => {
+            this.close();
+        });
+        this.modalJq.on('shown.bs.modal', () => {
+            if (this.hasSelection()) {
+                this.applyView();
+            }
+        });
+        this.stage.addEventListener('wheel', this.onWheel.bind(this), { passive: false });
+        this.stage.addEventListener('mousedown', this.onMouseDown.bind(this));
+        document.addEventListener('mouseup', this.onGlobalMouseUp.bind(this));
+        document.addEventListener('mousemove', this.onGlobalMouseMove.bind(this));
+        window.addEventListener('resize', this.onWindowResize.bind(this));
+        this.mode = 'side';
+        this.left = null;
+        this.right = null;
+        this.showMetadata = false;
+        this.resetViewportState();
+        this.modeButtonMap = {};
+        for (let button of this.modal.querySelectorAll('[data-compare-mode]')) {
+            let mode = button.dataset.compareMode;
+            button.addEventListener('click', () => this.setMode(mode));
+            this.modeButtonMap[mode] = button;
+        }
+        this.swapButton = getRequiredElementById('image_compare_swap_button');
+        this.swapButton.addEventListener('click', () => this.swapImages());
+        this.metadataToggleButton = getRequiredElementById('image_compare_metadata_toggle_button');
+        this.metadataToggleButton.addEventListener('click', () => this.toggleMetadataVisibility(!this.showMetadata));
+        this.transparencyRow = getRequiredElementById('image_compare_transparency_row');
+        this.transparencySlider = getRequiredElementById('image_compare_transparency_slider');
+        this.transparencyValue = getRequiredElementById('image_compare_transparency_value');
+        this.transparencySlider.addEventListener('input', () => {
+            this.transparencyPercent = parseFloat(this.transparencySlider.value);
+            this.transparencyValue.innerText = `${Math.round(this.transparencyPercent)}%`;
+            this.getOverlay()?.style.setProperty('--image-compare-transparency', `${this.transparencyPercent / 100}`);
+        });
+        this.metadataDiv = createDiv(null, 'image_compare_metadata current-image-data extras-wrapper-sideblock');
+        this.modal.querySelector('.imageview_modal_imagewrap').appendChild(this.metadataDiv);
+        this.updateMetadataVisibility();
+        this.updateModeControls();
+        this.supportedTypes = ['image', 'video'];
+        this.scrubRow = getRequiredElementById('image_compare_scrub_row');
+        this.videoControls = null;
+    }
+
+    getImgOrContainer() {
+        if (this.isOverlayMode()) {
+            let overlay = this.getOverlay();
+            return overlay ? [overlay] : [];
+        }
+        return [...this.stage.querySelectorAll('.image_compare_slot')];
+    }
+
+    getImg() {
+        return [...this.stage.querySelectorAll('.image_compare_media')];
+    }
+
+    getContainerAlignment(container) {
+        if (ImageCompareHelper.modeDefinitions[this.mode].layout != 'side' || window.matchMedia('(max-width: 900px)').matches) {
+            return 'center';
+        }
+        if (this.getImgOrContainer()[0] == container) {
+            return 'right';
+        }
+        return 'left';
+    }
+
+    getHeightPercent() {
+        let img = this.getImg()[0];
+        if (img && img.style.height) {
+            return parseFloat((img.style.height || '100%').replaceAll('%', ''));
+        }
+        let layout = this.getStateLayout();
+        if (!layout || !layout.rect.height) {
+            return this.zoom * 100;
+        }
+        return (layout.mediaHeight * this.zoom / layout.rect.height) * 100;
+    }
+
+    getImgLeft() {
+        let img = this.getImg()[0];
+        let layout = this.getStateLayout();
+        if (!img || !layout) {
+            return this.panX;
+        }
+        let left = parseFloat((img.style.left || `${layout.baseLeft}px`).replaceAll('px', ''));
+        if (isNaN(left)) {
+            return this.panX;
+        }
+        return left - layout.baseLeft;
+    }
+
+    getImgTop() {
+        let img = this.getImg()[0];
+        let layout = this.getStateLayout();
+        if (!img || !layout) {
+            return this.panY;
+        }
+        let top = parseFloat((img.style.top || `${layout.baseTop}px`).replaceAll('px', ''));
+        if (isNaN(top)) {
+            return this.panY;
+        }
+        return top - layout.baseTop;
+    }
+
+    onMouseDown(e) {
+        if (!this.hasSelection()) {
+            return;
+        }
+        if (e.button == 2) { // right-click
+            return;
+        }
+        let viewport = this.getViewportFromTarget(e.target);
+        if (!viewport || e.ctrlKey || e.shiftKey) {
+            return;
+        }
+        let divider = this.getOverlayDividerFromTarget(e.target);
+        if (divider) {
+            this.updateOverlaySplitFromClientPosition(viewport, e.clientX, e.clientY);
+            this.lastMouseX = e.clientX;
+            this.lastMouseY = e.clientY;
+            this.isAdjustingOverlaySplit = true;
+            this.setViewportCursor(this.getSlideAxis() == 'y' ? 'ns-resize' : 'ew-resize');
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.isDragging = true;
+        this.setViewportCursor('grabbing');
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    onGlobalMouseUp(e) {
+        if (!this.isDragging && !this.isAdjustingOverlaySplit) {
+            return;
+        }
+        this.setViewportCursor('grab');
+        this.isDragging = false;
+        this.isAdjustingOverlaySplit = false;
+        this.noClose = this.didDrag;
+        this.didDrag = false;
+        this.lastMouseX = 0;
+        this.lastMouseY = 0;
+    }
+
+    moveImg(xDiff, yDiff) {
+        if (this.getImgOrContainer().length == 0) {
+            return;
+        }
+        let newLeft = this.getImgLeft() + xDiff;
+        let newTop = this.getImgTop() + yDiff;
+        this.clampPan(newLeft, newTop);
+    }
+
+    onGlobalMouseMove(e) {
+        if (this.isAdjustingOverlaySplit) {
+            let xDiff = e.clientX - this.lastMouseX;
+            let yDiff = e.clientY - this.lastMouseY;
+            this.lastMouseX = e.clientX;
+            this.lastMouseY = e.clientY;
+            let overlay = this.getOverlay();
+            if (overlay) {
+                this.updateOverlaySplitFromClientPosition(overlay, e.clientX, e.clientY);
+            }
+            if (Math.abs(xDiff) > 1 || Math.abs(yDiff) > 1) {
+                this.didDrag = true;
+            }
+            e.preventDefault();
+            return;
+        }
+        if (!this.isDragging) {
+            return;
+        }
+        let xDiff = e.clientX - this.lastMouseX;
+        let yDiff = e.clientY - this.lastMouseY;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.moveImg(xDiff, yDiff);
+        if (Math.abs(xDiff) > 1 || Math.abs(yDiff) > 1) {
+            this.didDrag = true;
+        }
+        this.applyView();
+        e.preventDefault();
+    }
+
+    onWheel(e) {
+        if (!this.hasSelection() || e.ctrlKey || e.shiftKey) {
+            return;
+        }
+        let viewport = this.getViewportFromTarget(e.target);
+        let layout = this.getViewportLayout(viewport);
+        if (!viewport || !e.deltaY) {
+            return;
+        }
+        if (!layout) {
+            return;
+        }
+        let rect = layout.rect;
+        if (!rect.width || !rect.height) {
+            return;
+        }
+        let origHeight = this.getHeightPercent();
+        let zoom = Math.pow(this.zoomRate, -e.deltaY / 100);
+        let minHeight = 10;
+        let maxHeight = this.getMaxHeight();
+        if (maxHeight <= 0) {
+            maxHeight = Math.max(minHeight, origHeight * 4);
+        }
+        let newHeight = Math.max(minHeight, Math.min(origHeight * zoom, maxHeight));
+        if (Math.abs(newHeight - origHeight) < 0.0001) {
+            e.preventDefault();
+            return;
+        }
+        this.updateImageRendering(newHeight);
+        this.setViewportCursor('grab');
+        let localX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+        let localY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+        let zoomRatio = newHeight / origHeight;
+        let imgLeft = this.getImgLeft();
+        let imgTop = this.getImgTop();
+        let newPanX = localX - layout.baseLeft - (localX - layout.baseLeft - imgLeft) * zoomRatio;
+        let newPanY = localY - layout.baseTop - (localY - layout.baseTop - imgTop) * zoomRatio;
+        this.panX = newPanX;
+        this.panY = newPanY;
+        this.setHeightPercent(newHeight);
+        this.clampPan(newPanX, newPanY);
+        this.applyView();
+        e.preventDefault();
+    }
+
+    onImgLoad() {
+        this.applyView();
+    }
+
+    renderMediaElement(src, mediaClass, imageAttrs = '', videoAttrs = '', audioAttrs = '', allowAudio = true) {
+        let encodedSrc = escapeHtmlForUrl(src);
+        let videoType = isVideoExt(src);
+        if (videoType) {
+            return `<video class="${mediaClass}" ${videoAttrs}><source src="${encodedSrc}" type="${videoType}"></video>`;
+        }
+        if (allowAudio && isAudioExt(src)) {
+            return `<audio class="${mediaClass}" src="${encodedSrc}" ${audioAttrs}></audio>`;
+        }
+        return `<img class="${mediaClass}" src="${encodedSrc}" ${imageAttrs}>`;
+    }
+
+    getMetadataEntryMap(metadata) {
+        let formatted = getFormattedMetadataEntries(metadata);
+        let result = {};
+        for (let entry of formatted.entries) {
+            result[entry.id] = entry;
+        }
+        return result;
+    }
+
+    renderMetadataCell(entry) {
+        if (!entry) {
+            return '';
+        }
+        return entry.valueHtml + entry.extras;
+    }
+
+    renderMetadataTable() {
+        let leftEntries = this.getMetadataEntryMap(this.left?.metadata);
+        let rightEntries = this.getMetadataEntryMap(this.right?.metadata);
+        let ids = Object.keys(leftEntries);
+        for (let id of Object.keys(rightEntries)) {
+            if (!ids.includes(id)) {
+                ids.push(id);
+            }
+        }
+        if (ids.length == 0) {
+            return '';
+        }
+        let result = '<table class="image_compare_metadata_table"><thead><tr><th class="translate">Parameter</th><th class="translate">Image 1</th><th class="translate">Image 2</th></tr></thead><tbody>';
+        for (let id of ids) {
+            let entry = leftEntries[id] || rightEntries[id];
+            let leftEntry = leftEntries[id];
+            let rightEntry = rightEntries[id];
+            let sameClass = leftEntry && rightEntry && leftEntry.compareValue == rightEntry.compareValue ? ' image_compare_metadata_same' : '';
+            result += `<tr class="param_view_block tag-text tag-type-${entry.hash}${entry.added}${sameClass}"><td><span class="param_view_name" title="${escapeHtmlNoBr(entry.keyTitle)}">${escapeHtml(entry.key)}</span></td><td>${this.renderMetadataCell(leftEntry)}</td><td>${this.renderMetadataCell(rightEntry)}</td></tr>`;
+        }
+        return `${result}</tbody></table>`;
+    }
+
+    updateMetadataVisibility() {
+        this.metadataDiv.style.display = this.showMetadata && this.metadataDiv.innerHTML ? '' : 'none';
+        this.metadataToggleButton.setAttribute('aria-pressed', this.showMetadata ? 'true' : 'false');
+    }
+
+    toggleMetadataVisibility(showMetadata) {
+        this.showMetadata = showMetadata;
+        this.updateMetadataVisibility();
+        if (this.hasSelection()) {
+            this.applyView();
+        }
+    }
+
+    showComparison(left, right) {
+        if (this.left?.src != left?.src || this.right?.src != right?.src) {
+            this.clearVideoControls();
+        }
+        this.left = left;
+        this.right = right;
+        let wasAlreadyOpen = this.isOpen();
+        this.render();
+        if (wasAlreadyOpen) {
+            this.applyView();
+        }
+        else {
+            this.modalJq.modal('show');
+        }
+    }
+
+    close() {
+        if (this.isOpen()) {
+            if (this.modal.contains(document.activeElement)) {
+                document.activeElement.blur();
+            }
+            this.modalJq.modal('hide');
+        }
+        this.reset();
+    }
+
+    isOpen() {
+        return this.modalJq.is(':visible');
+    }
+
+    isShowingPair(a, b) {
+        return this.isOpen() && this.left?.src == a?.src && this.right?.src == b?.src;
+    }
+
+    getMediaLayout(container, media) {
+        if (!container || !media) {
+            return null;
+        }
+        let rect = container.getBoundingClientRect();
+        if (!rect.width || !rect.height) {
+            return null;
+        }
+        let width = media.naturalWidth ?? media.videoWidth;
+        let height = media.naturalHeight ?? media.videoHeight;
+        if (!width || !height) {
+            return null;
+        }
+        let imgAspectRatio = width / height;
+        let targetWidth = rect.height * imgAspectRatio;
+        let mediaWidth = targetWidth;
+        let mediaHeight = rect.height;
+        if (targetWidth > rect.width) {
+            mediaWidth = rect.width;
+            mediaHeight = rect.width / imgAspectRatio;
+        }
+        let baseLeft = 0;
+        let alignment = this.getContainerAlignment(container);
+        if (alignment == 'center') {
+            baseLeft = (rect.width - mediaWidth) / 2;
+        }
+        else if (alignment == 'right') {
+            baseLeft = rect.width - mediaWidth;
+        }
+        return {
+            viewport: container,
+            media: media,
+            rect: rect,
+            mediaWidth: mediaWidth,
+            mediaHeight: mediaHeight,
+            baseLeft: baseLeft,
+            baseTop: (rect.height - mediaHeight) / 2
+        };
+    }
+
+    getStateLayout() {
+        return this.getViewportLayout(this.getImgOrContainer()[0]);
+    }
+
+    getMediaMaxHeight(img) {
+        if (!img) {
+            return 0;
+        }
+        let width = img.naturalWidth ?? img.videoWidth;
+        let height = img.naturalHeight ?? img.videoHeight;
+        if (!width || !height) {
+            return 0;
+        }
+        return Math.sqrt(width * height) * 2;
+    }
+
+    getMaxHeight() {
+        let maxHeight = 0;
+        for (let img of this.getImg()) {
+            maxHeight = Math.max(maxHeight, this.getMediaMaxHeight(img));
+        }
+        return maxHeight;
+    }
+
+    updateImageRendering(heightPercent = this.getHeightPercent()) {
+        for (let img of this.getImg()) {
+            let maxHeight = this.getMediaMaxHeight(img);
+            if (maxHeight > 0 && heightPercent > maxHeight / 5) {
+                img.style.imageRendering = 'pixelated';
+            }
+            else {
+                img.style.imageRendering = '';
+            }
+        }
+    }
+
+    setHeightPercent(heightPercent) {
+        let layout = this.getStateLayout();
+        if (!layout || !layout.rect.height || !layout.mediaHeight) {
+            this.zoom = Math.max(0.1, heightPercent / 100);
+            return;
+        }
+        let baseHeightPercent = (layout.mediaHeight / layout.rect.height) * 100;
+        if (baseHeightPercent <= 0) {
+            return;
+        }
+        this.zoom = Math.max(0.1, heightPercent / baseHeightPercent);
+    }
+
+    resetViewportState() {
+        this.overlaySplitPercent = 50;
+        this.transparencyPercent = 50;
+        this.zoom = 1;
+        this.panX = 0;
+        this.panY = 0;
+        this.lastMouseX = 0;
+        this.lastMouseY = 0;
+        this.isDragging = false;
+        this.isAdjustingOverlaySplit = false;
+        this.didDrag = false;
+        this.noClose = false;
+    }
+
+    reset() {
+        this.stopPanning(true);
+        this.left = null;
+        this.right = null;
+        this.mode = 'side';
+        this.showMetadata = false;
+        this.resetViewportState();
+        this.setStageContent('side', '');
+        this.clearVideoControls();
+        this.metadataDiv.innerHTML = '';
+        this.updateMetadataVisibility();
+        this.updateModeControls();
+    }
+
+    isOverlayMode() {
+        return this.isSlideMode() || ImageCompareHelper.modeDefinitions[this.mode].layout == 'transparency';
+    }
+
+    isSlideMode() {
+        return ImageCompareHelper.modeDefinitions[this.mode].layout == 'slide';
+    }
+
+    getSlideAxis() {
+        return ImageCompareHelper.modeDefinitions[this.mode].axis || 'x';
+    }
+
+    swapImages() {
+        if (!this.hasSelection()) {
+            return;
+        }
+        [this.left, this.right] = [this.right, this.left];
+        this.render();
+    }
+
+    setMode(mode) {
+        if (mode == this.mode) {
+            this.updateModeControls();
+            return;
+        }
+        this.mode = mode;
+        if (this.hasSelection()) {
+            this.render();
+        }
+        else {
+            this.updateModeControls();
+        }
+    }
+
+    updateModeControls() {
+        for (let [mode, button] of Object.entries(this.modeButtonMap)) {
+            button.setAttribute('aria-pressed', this.mode == mode ? 'true' : 'false');
+        }
+        this.transparencyRow.style.display = ImageCompareHelper.modeDefinitions[this.mode].layout == 'transparency' ? '' : 'none';
+        this.transparencySlider.value = this.transparencyPercent;
+        updateRangeStyle(this.transparencySlider);
+        this.transparencyValue.innerText = `${Math.round(this.transparencyPercent)}%`;
+    }
+
+    setStageContent(layout, html) {
+        for (let media of this.stage.querySelectorAll('video, audio')) {
+            media.pause();
+        }
+        this.stage.classList.toggle('image_compare_stage_overlay', layout == 'overlay');
+        this.stage.classList.toggle('image_compare_stage_side', layout == 'side');
+        this.stage.classList.toggle('image_compare_stage_single', layout == 'single');
+        this.stage.innerHTML = html;
+    }
+
+    render() {
+        this.stopPanning(true);
+        this.updateModeControls();
+        let resumeTime = this.videoControls ? this.videoControls.media.currentTime : 0;
+        let resumePaused = this.videoControls ? this.videoControls.media.paused : false;
+        if (!this.hasSelection()) {
+            this.setStageContent('side', '');
+            this.clearVideoControls();
+            this.metadataDiv.innerHTML = '';
+            this.updateMetadataVisibility();
+            this.updateModeControls();
+            return;
+        }
+        if (this.isOverlayMode()) {
+            this.renderOverlay();
+        }
+        else if (ImageCompareHelper.modeDefinitions[this.mode].layout == 'single') {
+            this.setStageContent('single', `<div class="image_compare_slot">${this.renderMedia(this.left, 'left')}</div>`);
+        }
+        else {
+            this.setStageContent('side', `
+                <div class="image_compare_slot">${this.renderMedia(this.left, 'left')}</div>
+                <div class="image_compare_slot">${this.renderMedia(this.right, 'right')}</div>`
+            );
+        }
+        this.setupVideoControls(resumeTime, resumePaused);
+        let metadataHtml = this.renderMetadataTable();
+        this.metadataDiv.innerHTML = metadataHtml;
+        this.updateMetadataVisibility();
+        this.applyView();
+    }
+
+    renderOverlay() {
+        let overlayClasses = ['image_compare_overlay'];
+        if (this.isSlideMode()) {
+            if (this.getSlideAxis() == 'y') {
+                overlayClasses.push('image_compare_overlay_slide_vertical');
+            }
+        }
+        else {
+            overlayClasses.push('image_compare_overlay_transparency');
+        }
+        this.setStageContent('overlay', `
+            <div class="image_compare_slot">
+                <div class="${overlayClasses.join(' ')}" style="--image-compare-split:${this.overlaySplitPercent}%;--image-compare-transparency:${this.transparencyPercent / 100};">
+                    <div class="image_compare_overlay_layer image_compare_overlay_layer_left">${this.renderMedia(this.left, 'left')}</div>
+                    <div class="image_compare_overlay_layer image_compare_overlay_layer_right">${this.renderMedia(this.right, 'right')}</div>
+                    ${this.isSlideMode() ? '<div class="image_compare_overlay_divider"></div>' : ''}
+                </div>
+            </div>`
+        );
+    }
+
+    setupVideoControls(resumeTime, resumePaused) {
+        this.videoControls?.destroy();
+        this.videoControls = null;
+        let videos = [...this.stage.querySelectorAll('video.image_compare_media')];
+        this.scrubRow.classList.toggle('image_compare_scrub_row_active', videos.length > 0);
+        if (videos.length == 0) {
+            return;
+        }
+        let primary = videos.find(video => video.dataset.compareSide == 'left') ?? videos[0];
+        this.videoControls = new CompareVideoControls(videos, primary, this.scrubRow, resumeTime, resumePaused);
+    }
+
+    clearVideoControls() {
+        this.videoControls?.destroy();
+        this.videoControls = null;
+        this.scrubRow.classList.remove('image_compare_scrub_row_active');
+    }
+
+    updateOverlaySplitFromClientPosition(stage, clientX, clientY) {
+        let rect = stage.getBoundingClientRect();
+        let split;
+        if (this.getSlideAxis() == 'y') {
+            if (!rect.height) {
+                return;
+            }
+            split = ((clientY - rect.top) / rect.height) * 100;
+        }
+        else {
+            if (!rect.width) {
+                return;
+            }
+            split = ((clientX - rect.left) / rect.width) * 100;
+        }
+        this.overlaySplitPercent = Math.max(2, Math.min(98, split));
+        stage.style.setProperty('--image-compare-split', `${this.overlaySplitPercent}%`);
+    }
+
+    stopPanning(ignoreDragClose = false) {
+        this.setViewportCursor('grab');
+        this.isDragging = false;
+        this.isAdjustingOverlaySplit = false;
+        this.noClose = ignoreDragClose ? false : this.didDrag;
+        this.didDrag = false;
+        this.lastMouseX = 0;
+        this.lastMouseY = 0;
+    }
+
+    getViewportLayout(viewport) {
+        if (!viewport) {
+            return;
+        }
+        let media = viewport.querySelector('.image_compare_media');
+        if (!media) {
+            return;
+        }
+        return this.getMediaLayout(media.parentElement, media);
+    }
+
+    clampPan(panX = this.getImgLeft(), panY = this.getImgTop()) {
+        let imgs = this.getImg();
+        if (imgs.length == 0) {
+            return;
+        }
+        let minPanX = -Infinity;
+        let maxPanX = Infinity;
+        let minPanY = -Infinity;
+        let maxPanY = Infinity;
+        for (let img of imgs) {
+            let layout = this.getMediaLayout(img.parentElement, img);
+            if (!layout) {
+                continue;
+            }
+            let zoomedWidth = layout.mediaWidth * this.zoom;
+            let zoomedHeight = layout.mediaHeight * this.zoom;
+            let overWidth = layout.rect.width / 2;
+            let overHeight = layout.rect.height / 2;
+            minPanX = Math.max(minPanX, layout.rect.width - zoomedWidth - overWidth - layout.baseLeft);
+            maxPanX = Math.min(maxPanX, overWidth - layout.baseLeft);
+            minPanY = Math.max(minPanY, layout.rect.height - zoomedHeight - overHeight - layout.baseTop);
+            maxPanY = Math.min(maxPanY, overHeight - layout.baseTop);
+        }
+        if (minPanX > maxPanX) {
+            this.panX = (minPanX + maxPanX) / 2;
+        }
+        else {
+            this.panX = Math.min(maxPanX, Math.max(minPanX, panX));
+        }
+        if (minPanY > maxPanY) {
+            this.panY = (minPanY + maxPanY) / 2;
+        }
+        else {
+            this.panY = Math.min(maxPanY, Math.max(minPanY, panY));
+        }
+    }
+
+    getViewportFromTarget(target) {
+        if (!target || !target.closest) {
+            return null;
+        }
+        if (this.isOverlayMode()) {
+            return target.closest('.image_compare_overlay');
+        }
+        return target.closest('.image_compare_slot');
+    }
+
+    getOverlayDividerFromTarget(target) {
+        if (!this.isSlideMode() || !target || !target.closest) {
+            return null;
+        }
+        return target.closest('.image_compare_overlay_divider');
+    }
+
+    setViewportCursor(cursor) {
+        for (let viewport of this.getImgOrContainer()) {
+            viewport.style.cursor = cursor;
+        }
+        let divider = this.stage.querySelector('.image_compare_overlay_divider');
+        if (divider) {
+            let idleCursor = this.getSlideAxis() == 'y' ? 'ns-resize' : 'ew-resize';
+            divider.style.cursor = cursor == 'grab' ? idleCursor : cursor;
+        }
+    }
+
+    getOverlay() {
+        return this.stage.querySelector('.image_compare_overlay');
+    }
+
+    applyView() {
+        let imgs = this.getImg();
+        if (imgs.length == 0) {
+            return;
+        }
+        this.clampPan(this.panX, this.panY);
+        for (let img of imgs) {
+            let container = img.parentElement;
+            let layout = this.getMediaLayout(container, img);
+            if (!layout) {
+                continue;
+            }
+            img.style.left = `${layout.baseLeft + this.panX}px`;
+            img.style.top = `${layout.baseTop + this.panY}px`;
+            img.style.height = `${(layout.mediaHeight * this.zoom / layout.rect.height) * 100}%`;
+            img.style.maxWidth = 'none';
+            img.style.maxHeight = 'none';
+            img.style.objectFit = 'unset';
+            img.style.margin = '0';
+        }
+        let overlay = this.getOverlay();
+        overlay?.style.setProperty('--image-compare-split', `${this.overlaySplitPercent}%`);
+        overlay?.style.setProperty('--image-compare-transparency', `${this.transparencyPercent / 100}`);
+        this.updateImageRendering();
+    }
+
+    onWindowResize() {
+        if (!this.hasSelection() || !this.isOpen()) {
+            return;
+        }
+        this.applyView();
+    }
+
+    renderMedia(media, side) {
+        return this.renderMediaElement(
+            media.src,
+            'image_compare_media',
+            `alt="Compared media" data-compare-side="${side}" onload="imageCompareHelper.onImgLoad()"`,
+            `autoplay loop muted playsinline data-compare-side="${side}" onloadedmetadata="imageCompareHelper.onImgLoad()"`,
+            '',
+            false,
+        );
+    }
+
+    hasSelection() {
+        return this.left && this.right;
+    }
+
+    evaluateSelection(items) {
+        if (items.length == 0) {
+            return { state: 'partial', reason: 'Select 2 images or 2 videos to compare.' };
+        }
+        if (items.length == 1) {
+            return { state: 'partial', reason: 'Select 1 more image or video to compare.' };
+        }
+        if (items.length > 2) {
+            return { state: 'invalid', reason: 'Compare only supports exactly 2 selected items.' };
+        }
+        if (!this.supportedTypes.includes(items[0].mediaType) || !this.supportedTypes.includes(items[1].mediaType)) {
+            return { state: 'invalid', reason: 'Compare only supports images and videos.' };
+        }
+        return { state: 'ready', reason: 'Compare the selected items.' };
+    }
+}
+window.runningGridViewerHost = { ImageFullViewHelper, ImageCompareHelper, html: "<div class=\"modal modal-fullscreen imageview_popup_modal_background\" id=\"image_fullview_modal\">\n            <div id=\"image_fullview_modal_content\" style=\"width:fit-content;margin:auto;min-width:70vw;\"></div>\n            <div class=\"image_fullview_modal_close\">\n                <span id=\"image_fullview_modal_counter\" class=\"image_fullview_modal_counter\"></span>\n                <span class=\"text_button translate\" onclick=\"imageFullView.close()\">[Close]</span><br>\n            </div>\n        </div>\n<div class=\"modal modal-fullscreen image_compare_modal\" id=\"image_compare_modal\">\n            <div class=\"modal-dialog\"></div>\n            <div class=\"imageview_modal_inner_div\">\n                <div class=\"imageview_modal_imagewrap\">\n                    <div class=\"image_compare_stage image_compare_stage_side\" id=\"image_compare_stage\"></div>\n                </div>\n                <div class=\"imageview_popup_modal_undertext\">\n                    <div id=\"image_compare_transparency_row\" class=\"image_compare_transparency_row\" style=\"display: none;\">\n                        <label class=\"translate\" for=\"image_compare_transparency_slider\">Overlay Opacity</label>\n                        <div class=\"auto-slider-range-wrapper\" style=\"--range-value: 50%;\">\n                            <input class=\"auto-slider-range\" type=\"range\" min=\"0\" max=\"100\" value=\"50\" step=\"1\" id=\"image_compare_transparency_slider\" data-ispot=\"false\" autocomplete=\"off\" oninput=\"updateRangeStyle(this)\" onchange=\"updateRangeStyle(this)\">\n                        </div>\n                        <span id=\"image_compare_transparency_value\" class=\"image_compare_transparency_value\">50%</span>\n                    </div>\n                    <div id=\"image_compare_scrub_row\" class=\"image_compare_scrub_row\"></div>\n                    <div class=\"image_fullview_extra_buttons\">\n                        <button class=\"basic-button translate\" data-compare-mode=\"side\" type=\"button\">Side by Side</button>\n                        <button class=\"basic-button translate\" data-compare-mode=\"slide_horizontal\" type=\"button\">Horizontal Slide</button>\n                        <button class=\"basic-button translate\" data-compare-mode=\"slide_vertical\" type=\"button\">Vertical Slide</button>\n                        <button class=\"basic-button translate\" data-compare-mode=\"transparency\" type=\"button\">Transparency Overlay</button>\n                        <button class=\"basic-button translate\" data-compare-mode=\"single\" type=\"button\">Single View</button>\n                        <button class=\"basic-button translate\" id=\"image_compare_swap_button\" type=\"button\">Switch Image</button>\n                        <button class=\"basic-button translate\" id=\"image_compare_metadata_toggle_button\" type=\"button\">Toggle Metadata</button>\n                    </div>\n                </div>\n            </div>\n        </div>", css: ".imageview_popup_modal_background {font-family: var(--font-monospace); background-color: rgb(50, 50, 50, 0.7);}\n.image_fullview_modal_close {position: fixed; top: 1rem; right: 10%; width: 0; height: 0; white-space: nowrap;}\n.image_fullview_modal_counter {background-color: color-mix(in srgb, var(--button-background) 50%, transparent); color: var(--text);}\n.imageview_modal_imagewrap {height: calc(100vh - 7rem); max-width: 95vw; overflow: hidden; touch-action: none;}\n.imageview_popup_modal_img {height: 100%; position: relative; margin: auto;}\n.imageview_popup_modal_img video {max-width: unset !important;}\n.imageview_popup_modal_undertext {background-color: var(--background); overflow-wrap: break-word; height: 7rem; overflow-y: auto; text-align: center;}\n.imageview_popup_modal_undertext.minimized-mode {height: 2em !important; overflow: hidden;}\n.imageview_popup_modal_undertext.minimized-mode .image_fullview_metadata {visibility: hidden;}\n.imageview_modal_imagewrap.expanded-mode {height: calc(100vh - 2em) !important;}\n.imageview_popup_modal_undertext.expanded-mode .image_fullview_metadata {visibility: visible;}\n.imageview_modal_inner_div {max-width: 95vw; overflow: hidden; margin: auto;}\n.image_compare_modal .modal-dialog {display: none;}\n.image_compare_modal .imageview_modal_inner_div {display: flex; flex-direction: column; height: 100vh;}\n.image_compare_modal .imageview_modal_imagewrap {flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch;}\n.image_compare_modal .imageview_popup_modal_undertext {flex: 0 0 auto; min-height: 2rem; height: auto; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: 0.25rem 0;}\n.image_compare_transparency_row {display: flex; align-items: center; gap: 0.5rem;}\n.image_compare_transparency_row .auto-slider-range-wrapper {width: 14rem; max-width: 60vw; margin-top: 0; margin-bottom: 0; flex-shrink: 0;}\n.image_compare_transparency_value {min-width: 2.75rem; text-align: left; white-space: nowrap;}\n.image_compare_scrub_row {display: none; align-self: stretch; padding: 0 1rem;}\n.image_compare_scrub_row.image_compare_scrub_row_active {display: block;}\n.image_compare_scrub_row .image_compare_video_controls {position: static; opacity: 1; background: none; padding: 0;}\n.image_compare_scrub_row .image_compare_video_controls .video-time {color: var(--text);}\n.image_compare_scrub_row .image_compare_video_controls button {color: var(--text);}\n.image_compare_scrub_row .image_compare_video_controls .video-progress-inner {background: var(--range-track-color);}\n.image_compare_modal .image_fullview_extra_buttons {display: flex; align-items: center;}\n.image_compare_modal .image_fullview_extra_buttons [aria-pressed=\"true\"] {background-color: var(--button-background-hover); border-color: var(--emphasis);}\n.image_compare_metadata {width: min(42rem, 40vw); max-width: min(42rem, 40vw); height: 100%; overflow: auto; text-align: left; flex: 0 0 auto; padding: 0.25rem; background-color: var(--background); border-left: 1px solid var(--light-border); box-sizing: border-box;}\n.image_compare_metadata_table {width: 100%; border-collapse: separate; border-spacing: 0 0.15rem;}\n.image_compare_metadata_table th, .image_compare_metadata_table td {padding: 0.15rem 0.35rem; vertical-align: top; overflow-wrap: anywhere;}\n.image_compare_metadata_table th {color: var(--text); background-color: var(--background-soft);}\n.image_compare_metadata_table .param_view_block {display: table-row; width: auto;}\n.image_compare_metadata_table td {border-top: 1px solid var(--light-border); border-bottom: 1px solid var(--light-border); color: inherit;}\n.image_compare_metadata_table td:first-child {border-left: 1px solid var(--light-border); border-top-left-radius: 0.3rem; border-bottom-left-radius: 0.3rem; min-width: 8rem;}\n.image_compare_metadata_table td:last-child {border-right: 1px solid var(--light-border); border-top-right-radius: 0.3rem; border-bottom-right-radius: 0.3rem;}\n.image_compare_metadata_table .param_view_block_model td {background-color: color-mix(in srgb, transparent 99%, var(--tag-color));}\n.image_compare_metadata_same {opacity: 0.45;}\n.image_compare_stage {width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; padding: 0; background-color: transparent; flex: 1 1 auto;}\n.image_compare_stage.image_compare_stage_side {display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; gap: 0;}\n.image_compare_stage.image_compare_stage_single {display: block;}\n.image_compare_stage.image_compare_stage_side .image_compare_slot,\n.image_compare_stage.image_compare_stage_overlay .image_compare_slot,\n.image_compare_stage.image_compare_stage_single .image_compare_slot {width: 100%; height: 100%;}\n.image_compare_stage .image_compare_slot {position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; text-align: left; cursor: grab;}\n.image_compare_stage .image_compare_media {width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; background-color: transparent; display: block; position: relative; margin: auto;}\n.image_compare_stage.image_compare_stage_overlay {display: flex;}\n.image_compare_stage .image_compare_overlay {position: relative; width: 100%; height: 100%; overflow: hidden; --image-compare-split: 50%; cursor: grab;}\n.image_compare_stage .image_compare_overlay_layer {position: absolute; inset: 0; overflow: hidden; pointer-events: none;}\n.image_compare_stage .image_compare_overlay_layer_left {clip-path: inset(0 calc(100% - var(--image-compare-split)) 0 0);}\n.image_compare_stage .image_compare_overlay_layer_right {clip-path: inset(0 0 0 var(--image-compare-split));}\n.image_compare_stage .image_compare_overlay_slide_vertical .image_compare_overlay_layer_left {clip-path: inset(0 0 calc(100% - var(--image-compare-split)) 0);}\n.image_compare_stage .image_compare_overlay_slide_vertical .image_compare_overlay_layer_right {clip-path: inset(var(--image-compare-split) 0 0 0);}\n.image_compare_stage .image_compare_overlay_transparency .image_compare_overlay_layer_left,\n.image_compare_stage .image_compare_overlay_transparency .image_compare_overlay_layer_right {clip-path: none;}\n.image_compare_stage .image_compare_overlay_transparency .image_compare_overlay_layer_right {opacity: var(--image-compare-transparency, 0.5);}\n.image_compare_stage .image_compare_overlay_divider {position: absolute; top: 0; bottom: 0; left: var(--image-compare-split); width: 12rem; transform: translateX(-50%); background-color: transparent; pointer-events: auto; cursor: ew-resize; z-index: 2;}\n.image_compare_stage .image_compare_overlay_slide_vertical .image_compare_overlay_divider {top: var(--image-compare-split); left: 0; right: 0; width: 100%; height: 12rem; transform: translateY(-50%); cursor: ns-resize;}\n.image_compare_stage .image_compare_overlay_divider::before {content: ''; position: absolute; top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; background-color: var(--emphasis); box-shadow: 0 0 0.75rem var(--emphasis);}\n.image_compare_stage .image_compare_overlay_slide_vertical .image_compare_overlay_divider::before {top: calc(50% - 1px); left: 0; right: 0; width: auto; height: 2px;}\n.image_compare_stage .image_compare_overlay_divider::after {content: ''; position: absolute; top: 50%; left: 50%; width: 1rem; height: 1rem; border-radius: 50%; transform: translate(-50%, -50%); background-color: var(--emphasis); pointer-events: none;}\n@media (max-width: 900px) { .image_compare_modal .imageview_modal_imagewrap {flex-direction: column;}\n.image_compare_stage.image_compare_stage_side {grid-template-columns: 1fr; grid-template-rows: 1fr 1fr;}\n.image_compare_metadata {width: 100%; max-width: 100%; height: 35vh; padding-left: 0;} }\n.small-window #image_fullview_modal_content {width: 100% !important; min-width: 0 !important; max-width: 100vw; margin: 0 !important;}\n.small-window #image_fullview_modal .imageview_modal_inner_div {display: flex; flex-direction: column; height: 100dvh; max-width: 100vw; overflow: hidden;}\n.small-window #image_fullview_modal .imageview_modal_imagewrap {flex: 1 1 auto; min-height: 0; height: auto !important; max-width: 100vw;}\n.small-window #image_fullview_modal.imageview_popup_modal_background {background-color: rgb(20, 20, 20, 0.94);}\n.small-window #image_fullview_modal .imageview_popup_modal_undertext {flex: 0 0 auto; height: auto; max-height: 45vh; overflow-y: auto; padding-bottom: 0.5rem; box-sizing: border-box;}" };
+})();
 "use strict";
 (() => {
+  // frontend/gallery-viewers.ts
+  function metadataFor(image) {
+    const parts = (image.dataset.img_path ?? "").split("/");
+    const coordinates = rawData.axes.map((axis, i) => [
+      axis.title,
+      axis.values.find((v) => v.key === parts[i])?.title ?? parts[i]
+    ]);
+    const saved = typeof all_metadata === "undefined" ? void 0 : all_metadata[parts.join("/")];
+    return {
+      ...saved?.sui_image_params ?? crunchMetadata(parts),
+      ...saved?.sui_extra_data,
+      ...Object.fromEntries(coordinates)
+    };
+  }
+  function formatValue(value) {
+    return typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  }
+  function escapeValue(value) {
+    const span = document.createElement("span");
+    span.textContent = value;
+    return span.innerHTML;
+  }
+  var GalleryViewers = class {
+    constructor(table) {
+      this.table = table;
+      const host = window.runningGridViewerHost;
+      const style = document.createElement("style");
+      style.textContent = host.css;
+      document.head.append(style);
+      document.body.insertAdjacentHTML("beforeend", host.html);
+      this.full = new host.ImageFullViewHelper();
+      Object.assign(window, { imageFullView: this.full });
+      this.compare = window.imageCompareHelper = new class extends host.ImageCompareHelper {
+        getMetadataEntryMap(metadata) {
+          return Object.fromEntries(
+            Object.entries(metadata).map(([key, value]) => {
+              const text = formatValue(value);
+              return [
+                key,
+                {
+                  key,
+                  keyTitle: key,
+                  hash: "",
+                  added: "",
+                  compareValue: text,
+                  valueHtml: escapeValue(text),
+                  extras: ""
+                }
+              ];
+            })
+          );
+        }
+      }();
+      for (const [modal, label] of [
+        [this.full.modal, "Full image"],
+        [this.compare.modal, "Compare images"]
+      ]) {
+        modal.tabIndex = -1;
+        modal.setAttribute("aria-label", label);
+      }
+      for (const [digit, symbol, selector] of [
+        ["1", "!", '[data-compare-mode="side"]'],
+        ["2", "@", '[data-compare-mode="slide_horizontal"]'],
+        ["3", "#", '[data-compare-mode="slide_vertical"]'],
+        ["4", "$", '[data-compare-mode="transparency"]'],
+        ["5", "%", '[data-compare-mode="single"]'],
+        ["6", "^", "#image_compare_swap_button"],
+        ["7", "&", "#image_compare_metadata_toggle_button"]
+      ]) {
+        const button = this.compare.modal.querySelector(selector);
+        if (!button) continue;
+        this.shortcutButtons.set(digit, button);
+        this.shortcutButtons.set(symbol, button);
+        button.title = `${button.textContent} (${digit} or ${symbol})`;
+        button.setAttribute("aria-keyshortcuts", `${digit} Shift+${digit}`);
+        const key = document.createElement("kbd");
+        key.textContent = digit;
+        key.setAttribute("aria-hidden", "true");
+        button.append(" ", key);
+      }
+      const slider = this.compare.modal.querySelector("input[type=range]");
+      slider?.removeAttribute("oninput");
+      slider?.removeAttribute("onchange");
+      const originalPopup = window.doPopupFor;
+      window.doPopupFor = (image) => {
+        if (image instanceof HTMLImageElement && table.contains(image)) {
+          this.open(image);
+        } else {
+          originalPopup(image);
+        }
+      };
+      this.compare.modal.addEventListener("hidden.bs.modal", () => {
+        const image = this.returnTo;
+        this.returnTo = null;
+        if (image && this.available(image)) this.open(image);
+      });
+    }
+    table;
+    full;
+    compare;
+    shortcutButtons = /* @__PURE__ */ new Map();
+    first = null;
+    returnTo = null;
+    available(image) {
+      return this.table.contains(image) && !image.closest(".running-grid-image-hidden") && !image.dataset.errored_src;
+    }
+    handleCompareKey(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.compare.close();
+        return;
+      }
+      const button = this.shortcutButtons.get(event.key);
+      const target = event.target;
+      if (!button || target instanceof HTMLElement && (target.isContentEditable || target.closest(
+        'input:not([type="range"]), select, textarea'
+      )))
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) button.click();
+    }
+    open(image) {
+      const state = this.full.isOpen() ? this.full.copyState() : null;
+      popoverLastImg = image;
+      this.full.content.innerHTML = `<div class="modal-dialog" hidden></div>
+            <div class="imageview_modal_inner_div">
+                <div id="imageview_modal_imagewrap" class="imageview_modal_imagewrap" style="text-align:center">
+                    <img class="imageview_popup_modal_img" id="imageview_popup_modal_img" draggable="false" style="cursor:grab;max-width:100%;object-fit:contain">
+                </div>
+                <div class="imageview_popup_modal_undertext"><div class="image_fullview_metadata"></div></div>
+            </div>`;
+      const img = this.full.content.querySelector("img");
+      if (!img) return;
+      img.alt = image.alt;
+      img.src = image.currentSrc || image.src;
+      const metadata = this.full.content.querySelector(
+        ".image_fullview_metadata"
+      );
+      if (!metadata) return;
+      const savedParameters = typeof getMetadataForImage === "function" ? getMetadataForImage(image)?.trim() : "";
+      const details = savedParameters || Object.entries(metadataFor(image)).map(([key, value]) => `${key}: ${formatValue(value)}`).join("\n");
+      metadata.textContent = [`Image: ${image.alt}`, details].filter(Boolean).join("\n");
+      bootstrap.Modal.getOrCreateInstance(this.full.modal).show();
+      if (state) {
+        const restore = () => {
+          if (img.isConnected && this.full.isOpen())
+            this.full.pasteState(state);
+        };
+        if (img.complete && img.naturalWidth) restore();
+        else img.addEventListener("load", restore, { once: true });
+      }
+    }
+    clearMark() {
+      this.first?.classList.remove("running-grid-compare-mark");
+      this.first = null;
+      this.full.modal.classList.remove("running-grid-compare-pending");
+    }
+    refreshMark() {
+      if (this.first && !this.available(this.first)) this.clearMark();
+    }
+    choose(image) {
+      if (!(image instanceof HTMLImageElement) || !this.available(image))
+        return;
+      this.refreshMark();
+      const first = this.first;
+      this.clearMark();
+      if (!first) {
+        this.first = image;
+        image.classList.add("running-grid-compare-mark");
+        this.full.modal.classList.add("running-grid-compare-pending");
+      } else if (first !== image) {
+        if (this.full.isOpen()) {
+          this.returnTo = image;
+          this.full.close();
+        }
+        const item = (img) => ({
+          src: img.currentSrc || img.src,
+          mediaType: "image",
+          metadata: metadataFor(img)
+        });
+        this.compare.showComparison(item(first), item(image));
+      }
+    }
+  };
+
   // frontend/image-review.ts
   var imageSelector = ".table_img[data-img_path]";
   var availableSelector = `td:not(.running-grid-image-hidden) > ${imageSelector}`;
@@ -10,11 +1554,11 @@
     ArrowDown: [1, 0]
   };
   var ImageReview = class {
-    constructor(table, onlyHidden, message, modal, onMarksChanged) {
+    constructor(table, onlyHidden, message, viewers, onMarksChanged) {
       this.table = table;
       this.onlyHidden = onlyHidden;
       this.message = message;
-      this.modal = modal;
+      this.viewers = viewers;
       this.onMarksChanged = onMarksChanged;
       table.tabIndex = -1;
       try {
@@ -65,7 +1609,7 @@
     table;
     onlyHidden;
     message;
-    modal;
+    viewers;
     onMarksChanged;
     marks = /* @__PURE__ */ new Set();
     // A key per marked cell lets two tabs edit different images independently.
@@ -117,6 +1661,7 @@
           count++;
         }
       }
+      this.viewers.refreshMark();
       this.select(active);
       if (this.hoverMarkOrigin && (!this.table.contains(this.hoverMarkOrigin) || this.hoverMarkOrigin.matches(availableSelector))) {
         this.hoverMarkOrigin = null;
@@ -175,10 +1720,19 @@
       this.onMarksChanged();
     }
     handleKey(event) {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) {
         return;
       }
-      const popup = this.modal?.classList.contains("show") ?? false;
+      if (this.viewers.compare.isOpen()) {
+        this.viewers.handleCompareKey(event);
+        return;
+      }
+      if (event.shiftKey && event.key !== "C") {
+        return;
+      }
+      const legacyModal = document.getElementById("image_info_modal");
+      const full = this.viewers.full;
+      const popup = full.isOpen() || !!legacyModal?.classList.contains("show");
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest(
         "textarea, select, input:not([type=checkbox]):not([type=radio])"
@@ -186,6 +1740,15 @@
         "button, input, a, summary, [role=dialog], .modal"
       ))) {
         return;
+      }
+      if (event.key === "Escape") {
+        if (full.isOpen()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          full.close();
+          return;
+        }
+        if (!popup) this.viewers.clearMark();
       }
       if (event.key === "Escape" && !popup && (this.active || this.hoverMarkOrigin)) {
         this.select(null);
@@ -199,17 +1762,22 @@
         return;
       }
       const mark = event.key.toLowerCase() === "x";
+      const compare = event.key.toLowerCase() === "c";
       const direction = Object.hasOwn(directions, event.key) ? directions[event.key] : void 0;
-      if (!mark && !direction) {
+      if (!mark && !compare && !direction) {
         return;
       }
-      const image = popup ? popoverLastImg : mark ? this.hovered ?? this.active : this.active ?? this.hoverMarkOrigin ?? this.hovered;
+      const image = popup ? popoverLastImg : mark || compare ? this.hovered ?? this.active : this.active ?? this.hoverMarkOrigin ?? this.hovered;
       if (!(image instanceof HTMLElement) || !this.table.contains(image) || !(direction && image === this.hoverMarkOrigin) && !image.matches(availableSelector)) {
         return;
       }
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (mark && event.repeat) {
+      if ((mark || compare) && event.repeat) {
+        return;
+      }
+      if (compare) {
+        this.viewers.choose(image);
         return;
       }
       if (mark && !popup && image === this.hovered) {
@@ -229,8 +1797,12 @@
       }
       this.hovered = null;
       this.select(next);
-      if (popup && this.modal) {
-        bootstrap.Modal.getInstance(this.modal)?.hide();
+      if (full.isOpen() && next instanceof HTMLImageElement) {
+        this.viewers.open(next);
+      } else if (popup) {
+        if (full.isOpen()) full.close();
+        else if (legacyModal)
+          bootstrap.Modal.getInstance(legacyModal)?.hide();
         next?.click();
       } else if (next) {
         next.focus({ preventScroll: true });
@@ -451,7 +2023,7 @@
             </div>
             <div class="running-similarity-image-review">
                 <label><input type="checkbox" class="running-similarity-only-hidden"> Show only hidden images</label>
-                <span class="running-similarity-hint">Hover an image and press X to hide or restore it. Arrow keys move the selection. Esc clears it.</span>
+                <span class="running-similarity-hint">Hover an image and press X to hide or restore it. Arrow keys move the selection. Esc clears it. Press C on two images to compare.</span>
                 <span class="running-similarity-review-status" role="status"></span>
             </div>
             <p class="running-similarity-order-note" role="status"></p>
@@ -585,12 +2157,13 @@
         "keydown",
         (event) => this.columnDragKey(event)
       );
-      this.imageModal = document.getElementById("image_info_modal");
+      const viewers = new GalleryViewers(table);
+      this.imageModal = viewers.full.modal;
       this.review = new ImageReview(
         table,
         this.control(".running-similarity-only-hidden"),
         this.control(".running-similarity-review-status"),
-        this.imageModal,
+        viewers,
         () => this.renderChangeset()
       );
       this.review.onlyHidden.addEventListener(
@@ -604,7 +2177,9 @@
         this.imageObserver = new MutationObserver(
           () => this.renderImageIdentity()
         );
-        this.imageObserver.observe(this.imageModal, { childList: true });
+        this.imageObserver.observe(viewers.full.content, {
+          childList: true
+        });
         this.renderImageIdentity();
       }
       this.sort();
@@ -849,7 +2424,7 @@
         return;
       }
       const image = this.imageModal?.querySelector(
-        ".popup_modal_img"
+        ".imageview_popup_modal_img"
       );
       if (!image || image === this.identityImage) {
         return;
@@ -872,7 +2447,7 @@
         ""
       ) : `${this.axis.title}: ${fullName}`;
       const badge = document.createElement("div");
-      badge.className = "running-grid-image-identity";
+      badge.className = "running-grid-image-identity image_fullview_extra_buttons";
       badge.setAttribute("aria-live", "polite");
       badge.setAttribute("aria-atomic", "true");
       const name = document.createElement("button");
@@ -905,7 +2480,7 @@
       if (coordinates.textContent) {
         badge.appendChild(coordinates);
       }
-      this.imageModal.appendChild(badge);
+      image.closest(".imageview_modal_inner_div")?.append(badge);
     }
     restorePreferences(usable) {
       try {

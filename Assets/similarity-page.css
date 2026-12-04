@@ -147,3 +147,21 @@
     outline-offset: -4px;
     box-shadow: 0 0 0 5px #151515 inset;
 }
+#image_fullview_modal, #image_compare_modal {
+    --background: #222;
+    --text: #eee;
+    --emphasis: #9dbdea;
+    --button-background: #383838;
+    --button-background-hover: #455c78;
+    color: var(--text);
+}
+#image_fullview_modal .image_fullview_metadata { white-space: pre-line; }
+#image_compare_modal .image_fullview_extra_buttons { flex-wrap: wrap; justify-content: center; }
+#image_compare_modal button { background: var(--button-background); color: var(--text); border: 1px solid #666; padding: .25rem .55rem; }
+#image_compare_modal button[aria-pressed="true"] { background: var(--button-background-hover); }
+.image_table .running-grid-compare-mark { outline: 3px dashed #ffca62; outline-offset: -7px; }
+#image_fullview_modal.running-grid-compare-pending .running-grid-image-identity::after {
+    content: "Press C on a second image to compare";
+    display: block;
+    color: #ffca62;
+}

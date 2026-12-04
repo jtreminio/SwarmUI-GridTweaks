@@ -751,7 +751,7 @@ test("image identity follows navigation through reordered and hidden columns", a
     await imageName.click();
     if (
         (await imageName.textContent()) !== fullName ||
-        !(await page.locator("#image_info_modal").isVisible())
+        !(await page.locator("#image_fullview_modal").isVisible())
     ) {
         throw new Error(
             "Tapping the badge did not reveal the full name while keeping the viewer open.",
@@ -903,7 +903,7 @@ test("modal arrows bring the highlighted grid image into view before closing", a
     await page.setViewportSize({ width: 800, height: 600 });
     await page.getByRole("spinbutton", { name: "Images per row" }).fill("2");
     const images = page.locator(".table_img");
-    const modal = page.locator("#image_info_modal");
+    const modal = page.locator("#image_fullview_modal");
     await images.first().click();
     await expect(images.nth(2)).not.toBeInViewport({ ratio: 0.9 });
     for (const [key, index] of [
@@ -936,7 +936,7 @@ test("closing the modal anchors arrow navigation, scrolls the highlight, and Esc
     await images.nth(4).click();
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Escape");
-    await expect(page.locator("#image_info_modal")).toBeHidden();
+    await expect(page.locator("#image_fullview_modal")).toBeHidden();
     const dimensions = () =>
         images
             .nth(9)
@@ -959,6 +959,201 @@ test("closing the modal anchors arrow navigation, scrolls the highlight, and Esc
     await expect(selected).toHaveCount(0);
     await page.keyboard.press("x");
     await expect(images.nth(9)).toBeVisible();
+});
+
+test("single-image footer follows the image with and without published parameters", async ({
+    page,
+}) => {
+    await openViewer(page);
+    if (
+        !(await page.evaluate(() => typeof getMetadataForImage === "function"))
+    ) {
+        await page.addScriptTag({
+            path: fixturePath("swarmui_gridgen_local.js"),
+        });
+    }
+    const images = page.locator(".table_img");
+    const footer = page.locator(
+        "#image_fullview_modal .image_fullview_metadata",
+    );
+    const first = await images.first().evaluate((img: HTMLImageElement) => ({
+        file: img.alt,
+        axes: rawData.axes.map((axis, i) => {
+            const key = img.dataset.img_path!.split("/")[i];
+            return `${axis.title}: ${axis.values.find((value) => value.key === key)!.title}`;
+        }),
+    }));
+    const secondFile = await images.nth(1).evaluate((img: HTMLImageElement) => {
+        all_metadata[img.dataset.img_path!] = {
+            sui_image_params: { prompt: "<b>saved prompt</b>" },
+        };
+        return img.alt;
+    });
+    await images.first().click();
+    await expect(footer).toBeInViewport();
+    await expect(footer).toContainText(first.file);
+    for (const label of first.axes) await expect(footer).toContainText(label);
+    await page.keyboard.press("ArrowRight");
+    await expect(footer).toContainText(secondFile);
+    await expect(footer).toContainText("prompt: <b>saved prompt</b>");
+    await expect(footer.locator("b")).toHaveCount(0);
+    await page.keyboard.press("ArrowLeft");
+    await expect(footer).toContainText(first.file);
+    await expect(footer).not.toContainText("saved prompt");
+});
+
+test("zooms and pans the full image and compares two modal selections", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const images = page.locator(".table_img");
+    const full = page.locator("#image_fullview_modal");
+    const photo = full.locator("#imageview_popup_modal_img");
+    const compare = page.locator("#image_compare_modal");
+    await images.first().click();
+    await expect(photo).toBeVisible();
+    const before = (await photo.boundingBox())!;
+    const x = before.x + before.width / 2,
+        y = before.y + before.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -400);
+    await expect
+        .poll(async () => (await photo.boundingBox())!.width)
+        .toBeGreaterThan(before.width * 1.25);
+    const zoomed = (await photo.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(x + 55, y + 35, { steps: 5 });
+    await page.mouse.up();
+    await expect(full).toBeVisible();
+    expect((await photo.boundingBox())!.x).toBeGreaterThan(zoomed.x + 35);
+    await page.keyboard.press("c");
+    await expect(images.first()).toHaveClass(/running-grid-compare-mark/);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("c");
+    await expect(compare).toBeVisible();
+    await expect(full).toBeHidden();
+    const panes = compare.locator(".image_compare_media");
+    await expect(panes).toHaveCount(2);
+    for (const i of [0, 1]) {
+        expect(
+            await panes.nth(i).evaluate((el: HTMLImageElement) => el.src),
+        ).toBe(await images.nth(i).evaluate((el: HTMLImageElement) => el.src));
+    }
+    const right = (await panes.nth(1).boundingBox())!;
+    const left = (await panes.first().boundingBox())!;
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width - 1);
+    await panes.first().hover();
+    await page.mouse.wheel(0, -400);
+    await expect
+        .poll(async () => (await panes.nth(1).boundingBox())!.width)
+        .toBeGreaterThan(right.width * 1.25);
+    await compare.getByRole("button", { name: "Horizontal Slide" }).click();
+    await expect(
+        compare.locator(".image_compare_overlay_divider"),
+    ).toBeVisible();
+    await compare.getByRole("button", { name: "Toggle Metadata" }).click();
+    await expect(
+        compare.locator(".image_compare_metadata_table"),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(compare).toBeHidden();
+    await expect(full).toBeVisible();
+    await expect(images.nth(1)).toHaveClass(/running-grid-image-active/);
+    await page.keyboard.press("Escape");
+    await expect(full).toBeHidden();
+});
+
+test("comparison buttons and WhatTheDuck shortcuts operate the same native controls", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const images = page.locator(".table_img");
+    for (const index of [0, 1]) {
+        await images.nth(index).hover();
+        await page.keyboard.press("c");
+    }
+    const compare = page.locator("#image_compare_modal");
+    const modes = [
+        "Side by Side",
+        "Horizontal Slide",
+        "Vertical Slide",
+        "Transparency Overlay",
+        "Single View",
+    ];
+    for (const prefix of ["", "Shift+"]) {
+        for (const [index, mode] of modes.entries()) {
+            await page.keyboard.press(`${prefix}Digit${index + 1}`);
+            const button = compare.getByRole("button", {
+                name: mode,
+                exact: true,
+            });
+            await expect(button).toBeInViewport();
+            await expect(button).toHaveAttribute("aria-pressed", "true");
+        }
+        const src = () =>
+            compare.locator(".image_compare_media").first().getAttribute("src");
+        const before = await src();
+        if (prefix) await page.keyboard.down("Shift");
+        await page.keyboard.down("Digit6");
+        await page.keyboard.down("Digit6");
+        await page.keyboard.up("Digit6");
+        if (prefix) await page.keyboard.up("Shift");
+        expect(await src()).not.toBe(before);
+        const metadata = compare.getByRole("button", {
+            name: "Toggle Metadata",
+        });
+        const pressed = await metadata.getAttribute("aria-pressed");
+        await page.keyboard.press(`${prefix}Digit7`);
+        await expect(metadata).toHaveAttribute(
+            "aria-pressed",
+            pressed === "true" ? "false" : "true",
+        );
+    }
+    await compare.getByRole("button", { name: "Vertical Slide" }).click();
+    const divider = compare.locator(".image_compare_overlay_divider");
+    const box = (await divider.boundingBox())!;
+    const x = box.x + box.width / 2,
+        y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 50, { steps: 3 });
+    await page.mouse.up();
+    expect((await divider.boundingBox())!.y).toBeGreaterThan(box.y + 30);
+    await page.keyboard.press("4");
+    const opacity = compare.getByRole("slider");
+    await opacity.focus();
+    const value = Number(await opacity.inputValue());
+    await page.keyboard.press("ArrowRight");
+    expect(Number(await opacity.inputValue())).toBe(value + 1);
+    await page.keyboard.press("1");
+    await expect(opacity).toBeHidden();
+});
+
+test("compares hovered thumbnails and clears cancelled or repeated C marks", async ({
+    page,
+}) => {
+    await openViewer(page);
+    const images = page.locator(".table_img");
+    const marked = page.locator(".running-grid-compare-mark");
+    const compare = page.locator("#image_compare_modal");
+    await images.first().hover();
+    await page.keyboard.press("c");
+    await page.keyboard.press("c");
+    await expect(marked).toHaveCount(0);
+    await page.keyboard.press("c");
+    await page.keyboard.press("Escape");
+    await expect(marked).toHaveCount(0);
+    await images.nth(1).hover();
+    await page.keyboard.down("c");
+    await page.keyboard.down("c");
+    await page.keyboard.up("c");
+    await expect(marked).toHaveCount(1);
+    await images.nth(2).hover();
+    await page.keyboard.press("c");
+    await expect(compare).toBeVisible();
+    await expect(marked).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".modal.show")).toHaveCount(0);
 });
 
 test("full-image navigation skips hidden cells and X restores the last hidden image", async ({
@@ -987,7 +1182,7 @@ test("full-image navigation skips hidden cells and X restores the last hidden im
     await page.keyboard.press("x");
     await checkImageIdentity(page, paths[2]);
     await page.keyboard.press("x");
-    await expect(page.locator("#image_info_modal")).toBeHidden();
+    await expect(page.locator("#image_fullview_modal")).toBeHidden();
     await expect(page.locator(".table_img:visible")).toHaveCount(0);
     await toggle.uncheck();
     await expect(page.locator(".table_img:visible")).toHaveCount(paths.length);
