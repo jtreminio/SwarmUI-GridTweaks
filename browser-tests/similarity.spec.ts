@@ -895,6 +895,37 @@ test("image marks follow coordinates across tabs and swapped axes, and ignore ty
     await other.close();
 });
 
+test("modal arrows bring the highlighted grid image into view before closing", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openViewer(page);
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.getByRole("spinbutton", { name: "Images per row" }).fill("2");
+    const images = page.locator(".table_img");
+    const modal = page.locator("#image_info_modal");
+    await images.first().click();
+    await expect(images.nth(2)).not.toBeInViewport({ ratio: 0.9 });
+    for (const [key, index] of [
+        ["ArrowRight", 1],
+        ["ArrowRight", 2],
+        ["ArrowDown", 6],
+        ["ArrowDown", 10],
+        ["ArrowLeft", 9],
+        ["ArrowUp", 5],
+    ] as const) {
+        await page.keyboard.press(key);
+        await expect(modal).toBeVisible();
+        await expect(images.nth(index)).toHaveClass(
+            /running-grid-image-active/,
+        );
+        await expect(images.nth(index)).toBeInViewport({ ratio: 0.99 });
+    }
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeHidden();
+    await expect(images.nth(5)).toBeInViewport({ ratio: 0.99 });
+});
+
 test("closing the modal anchors arrow navigation, scrolls the highlight, and Escape clears it", async ({
     page,
 }) => {

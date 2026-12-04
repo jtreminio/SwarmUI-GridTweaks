@@ -290,9 +290,10 @@ export class ImageReview {
             next?.click();
         } else if (next) {
             next.focus({ preventScroll: true });
-            next.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
-        if (!next) {
+        if (next) {
+            next.scrollIntoView({ block: "nearest", inline: "nearest" });
+        } else {
             this.onlyHidden.focus();
         }
     }
